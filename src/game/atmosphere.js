@@ -92,7 +92,7 @@ export class Atmosphere {
     this.rays = Array.from({ length: high ? 9 : 5 }, () => {
       const m = new THREE.Mesh(rayGeo, new THREE.MeshBasicMaterial({
         map: rayTex, color: SUN_COLOR, transparent: true, opacity: 0, blending: THREE.AdditiveBlending,
-        depthWrite: false, fog: false, side: THREE.DoubleSide,
+        depthWrite: false, fog: false, side: THREE.DoubleSide, forceSinglePass: true,
       }));
       m.matrixAutoUpdate = false;
       m.frustumCulled = false;

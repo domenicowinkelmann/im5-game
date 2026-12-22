@@ -267,7 +267,7 @@ const M = {
 
 const PAINT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.05, envMap: SKY_ENV, envMapIntensity: 0.6 });
 const GLASS = new THREE.MeshStandardMaterial({ color: '#16222e', roughness: 0.05, metalness: 0.55, envMap: SKY_ENV, envMapIntensity: 1.3 });
-const BLUR = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+const BLUR = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
 const NO_SHADOW = new THREE.MeshDepthMaterial({ colorWrite: false, depthWrite: false });
 
 const metal = (color, roughness, glow) => new THREE.MeshStandardMaterial({
@@ -348,6 +348,7 @@ export function createTrees(trees, centerZ) {
   mesh.instanceColor.needsUpdate = true;
   return {
     kind: 'trees', object: mesh, span: 100,
+    dispose: () => mesh.dispose(),
     getZ: () => centerZ,
     hit: (pos, r) => (find(pos, r, 1) >= 0 ? 'Baum erwischt' : null),
     smash(pos, r) {
@@ -362,6 +363,7 @@ export function createSpires(spires, centerZ) {
   const { mesh, hide, find } = instancedCones(SPIRE_GEO, M.spire, spires, 2);
   return {
     kind: 'spires', object: mesh, span: 100,
+    dispose: () => mesh.dispose(),
     getZ: () => centerZ,
     hit: (pos, r) => (find(pos, r, 0.55) >= 0 ? 'Felsnadel gerammt' : null),
     smash(pos, r) {
@@ -521,6 +523,7 @@ export function createBirdFlock(terrain, x, z, alt, count, rand) {
   const tmp = new THREE.Vector3();
   return {
     kind: 'birds', object: group, span: 30,
+    dispose: () => mesh.dispose(),
     getZ: () => bz,
     update(dt, t) {
       bz += 7 * dt;

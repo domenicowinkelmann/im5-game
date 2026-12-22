@@ -21,9 +21,51 @@ export function pixelRatioFor(quality, w, h) {
   return Math.max(1, Math.min(window.devicePixelRatio || 1, cap, Math.sqrt(PIXEL_BUDGET[quality] / Math.max(1, w * h))));
 }
 
+class GlowPass extends UnrealBloomPass {
+  render(renderer, writeBuffer, readBuffer) {
+    renderer.getClearColor(this._oldClearColor);
+    this._oldClearAlpha = renderer.getClearAlpha();
+    const autoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    renderer.setClearColor(this.clearColor, 0);
+    this.highPassUniforms.tDiffuse.value = readBuffer.texture;
+    this.highPassUniforms.luminosityThreshold.value = this.threshold;
+    this._fsQuad.material = this.materialHighPassFilter;
+    renderer.setRenderTarget(this.renderTargetBright);
+    renderer.clear();
+    this._fsQuad.render(renderer);
+    let input = this.renderTargetBright;
+    for (let i = 0; i < this.nMips; i++) {
+      const blur = this.separableBlurMaterials[i];
+      this._fsQuad.material = blur;
+      blur.uniforms.colorTexture.value = input.texture;
+      blur.uniforms.direction.value = UnrealBloomPass.BlurDirectionX;
+      renderer.setRenderTarget(this.renderTargetsHorizontal[i]);
+      renderer.clear();
+      this._fsQuad.render(renderer);
+      blur.uniforms.colorTexture.value = this.renderTargetsHorizontal[i].texture;
+      blur.uniforms.direction.value = UnrealBloomPass.BlurDirectionY;
+      renderer.setRenderTarget(this.renderTargetsVertical[i]);
+      renderer.clear();
+      this._fsQuad.render(renderer);
+      input = this.renderTargetsVertical[i];
+    }
+    this._fsQuad.material = this.compositeMaterial;
+    this.compositeMaterial.uniforms.bloomStrength.value = this.strength;
+    this.compositeMaterial.uniforms.bloomRadius.value = this.radius;
+    this.compositeMaterial.uniforms.bloomTintColors.value = this.bloomTintColors;
+    renderer.setRenderTarget(this.renderTargetsHorizontal[0]);
+    renderer.clear();
+    this._fsQuad.render(renderer);
+    renderer.setClearColor(this._oldClearColor, this._oldClearAlpha);
+    renderer.autoClear = autoClear;
+  }
+}
+
 const GradeShader = {
   uniforms: {
     tDiffuse: { value: null },
+    tBloom: { value: null },
     vignette: { value: 0.32 },
     warmth: { value: 1 },
   },
@@ -35,11 +77,12 @@ const GradeShader = {
     }`,
   fragmentShader: `
     uniform sampler2D tDiffuse;
+    uniform sampler2D tBloom;
     uniform float vignette;
     uniform float warmth;
     varying vec2 vUv;
     void main() {
-      vec4 c = texture2D(tDiffuse, vUv);
+      vec4 c = texture2D(tDiffuse, vUv) + texture2D(tBloom, vUv);
       float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
       vec3 cool = vec3(0.9, 0.97, 1.07);
       vec3 warm = vec3(1.07, 1.0, 0.9);
@@ -54,12 +97,14 @@ const GradeShader = {
 
 export function createPost(renderer, scene, camera, quality) {
   if (quality !== 'high') return null;
-  const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
-  const composer = new EffectComposer(renderer, target);
+  const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType }));
+  composer.readBuffer.samples = 4;
   composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.32, 0.55, 0.92);
+  const bloom = new GlowPass(new THREE.Vector2(256, 256), 0.32, 0.55, 0.92);
   composer.addPass(bloom);
-  composer.addPass(new ShaderPass(GradeShader));
+  const grade = new ShaderPass(GradeShader);
+  grade.uniforms.tBloom.value = bloom.renderTargetsHorizontal[0].texture;
+  composer.addPass(grade);
   composer.addPass(new OutputPass());
   return {
     setSize(w, h, ratio) {

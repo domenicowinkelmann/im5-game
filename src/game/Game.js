@@ -487,9 +487,35 @@ export class Game {
       this.player.group.traverse((o) => o.layers.set(layer));
       this.softLayer = soft;
     }
+    const look = this.player.bodyKey + this.player.suit.id;
+    if (look !== this.warmLook) this.warmup(look);
     if (soft) this.backdrop.render(this.scene, this.camera, this.player.group.visible);
     else if (this.post) this.post.render();
     else this.renderer.render(this.scene, this.camera);
+  }
+
+  warmup(look) {
+    const p = this.player, f = this.menuPos;
+    const samples = this.warmLook === undefined ? this.world.samples(f.z - 70) : null;
+    this.warmLook = look;
+    if (samples) this.scene.add(samples.group);
+    const layers = [], culled = [];
+    p.group.traverse((o) => { layers.push([o, o.layers.mask]); o.layers.set(0); });
+    for (const root of samples ? [p.group, samples.group] : [p.group]) root.traverse((o) => { culled.push([o, o.frustumCulled]); o.frustumCulled = false; });
+    const shown = [p.group, p.model, p.flame, p.bubble, p.magnetRing, p.shadow, ...p.trails.map((t) => t.mesh)].map((o) => [o, o.visible]);
+    const at = p.group.position.clone();
+    p.group.position.set(f.x, f.y, f.z - 30);
+    for (const [o] of shown) o.visible = true;
+    if (this.post) this.post.render();
+    else this.renderer.render(this.scene, this.camera);
+    for (const [o, v] of shown) o.visible = v;
+    p.group.position.copy(at);
+    for (const [o, m] of layers) o.layers.mask = m;
+    for (const [o, c] of culled) o.frustumCulled = c;
+    if (samples) {
+      this.scene.remove(samples.group);
+      samples.dispose();
+    }
   }
 
   updatePlaying(dt) {
@@ -695,7 +721,7 @@ export class Game {
   spawnDebris(at, rock = false) {
     const p = this.player;
     const f = p.forwardH(new THREE.Vector3());
-    const geo = new THREE.BoxGeometry(rock ? 0.9 : 0.35, rock ? 0.9 : 0.35, rock ? 0.9 : 0.35);
+    const geo = rock ? (this.rockGeo ||= new THREE.BoxGeometry(0.9, 0.9, 0.9)) : (this.bitGeo ||= new THREE.BoxGeometry(0.35, 0.35, 0.35));
     if (!this.rockMat) this.rockMat = new THREE.MeshStandardMaterial({ color: '#8a8178', roughness: 1, flatShading: true });
     if (!this.fireMat) this.fireMat = new THREE.MeshBasicMaterial({ color: '#ffb020' });
     for (let i = 0; i < (rock ? 26 : 18); i++) {

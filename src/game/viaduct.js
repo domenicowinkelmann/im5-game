@@ -403,6 +403,7 @@ export function createViaduct(T, z, rnd, { d = 0, hard = 0 } = {}) {
   const stone = rnd() < 0.45 + 0.35 * d;
   const v = stone ? stoneViaduct(T, z, cx, rnd, d, hard) : concreteViaduct(T, z, cx, rnd, d);
   const group = new THREE.Group();
+  const owned = [...v.meshes];
   for (const m of v.meshes) group.add(m);
   const vehicles = [];
   const road = !stone && rnd() < 0.4;
@@ -413,7 +414,8 @@ export function createViaduct(T, z, rnd, { d = 0, hard = 0 } = {}) {
       detail.push(colored(box(v.xL - 4, v.xR + 4, v.deckT + 0.6, v.deckT + 0.85, zz - 0.08, zz + 0.08), '#9aa3ad'));
       for (let x = v.xL; x < v.xR; x += 3) detail.push(colored(box(x - 0.06, x + 0.06, v.deckT, v.deckT + 0.8, zz - 0.06, zz + 0.06), '#7c828a'));
     }
-    group.add(new THREE.Mesh(mergeGeometries(detail), mats().detail));
+    owned.push(new THREE.Mesh(mergeGeometries(detail), mats().detail));
+    group.add(owned[owned.length - 1]);
     const n = 2 + Math.floor(rnd() * 3);
     for (let k = 0; k < n; k++) {
       const dir = k % 2 ? 1 : -1;
@@ -425,7 +427,8 @@ export function createViaduct(T, z, rnd, { d = 0, hard = 0 } = {}) {
       rails(v.xL - 4, v.xR + 4, v.deckT, z, detail);
       catenary(v.xL - 4, v.xR + 4, v.deckT, z, v.w, detail);
       for (const zz of [v.z0 + 0.1, v.z1 - 0.1]) detail.push(colored(box(v.xL - 4, v.xR + 4, v.deckT, v.deckT + 0.9, zz - 0.1, zz + 0.1), '#a7a297'));
-      group.add(new THREE.Mesh(mergeGeometries(detail), mats().detail));
+      owned.push(new THREE.Mesh(mergeGeometries(detail), mats().detail));
+      group.add(owned[owned.length - 1]);
     }
     vehicles.push(makeTrain(rnd, v.xL, v.xR, v.deckT, z));
   }
@@ -445,6 +448,7 @@ export function createViaduct(T, z, rnd, { d = 0, hard = 0 } = {}) {
     wasInside: false, passed: false,
     getZ: () => z,
     update(dt) { for (const veh of vehicles) veh.update(dt); },
+    dispose() { for (const m of owned) m.geometry.dispose(); },
     hit(p, r) {
       for (const veh of vehicles) if (veh.hit(p, r)) return veh.cause;
       if (p.z > v.z1 + 0.8 + r || p.z < v.z0 - 0.8 - r) return null;

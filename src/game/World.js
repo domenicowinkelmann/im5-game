@@ -56,13 +56,40 @@ export class World {
       this.scene.remove(c.scenery.group);
       c.scenery.dispose();
     }
-    for (const e of c.entities) this.scene.remove(e.object);
+    for (const e of c.entities) {
+      this.scene.remove(e.object);
+      e.dispose?.();
+    }
     for (const k of c.coins) this.scene.remove(k.mesh);
     for (const k of c.powerCoins) this.scene.remove(k.mesh);
     this.entities = this.entities.filter((e) => e.chunk !== i);
     this.coins = this.coins.filter((k) => k.chunk !== i);
     this.powerCoins = this.powerCoins.filter((k) => k.chunk !== i);
     this.chunks.delete(i);
+  }
+
+  samples(z) {
+    const T = this.terrain, r = mulberry32(0x5eed), x = T.centerX(z), group = new THREE.Group();
+    const list = [
+      E.createTrees([{ x: x - 12, z, y: T.height(x - 12, z), r: 2.6, h: 9 }], z),
+      E.createSpires([{ x: x + 12, z, y: T.height(x + 12, z), r: 3.2, h: 30 }], z),
+      E.createCableCar(T, z, 20, r),
+      E.createBirdFlock(T, x, z, 12, 3, r),
+      E.createHelicopter(x, T.height(x, z) + 25, z, r),
+      E.createPlane(T, 0, z, 25, r),
+      ...[0, 1, 2, 3, 4, 5].map(() => createViaduct(T, z - 20, r, { d: 0.5 }).entity),
+    ];
+    for (const e of list) {
+      e.object.traverse((o) => {
+        if (!o.isMesh) return;
+        o.castShadow = true;
+        o.receiveShadow = true;
+      });
+      group.add(e.object);
+    }
+    for (const type of ['bronze', 'silver', 'gold', 'diamond']) group.add(E.createCoin(type, x, T.height(x, z) + 8, z).mesh);
+    group.add(E.createPowerCoin(x + 4, T.height(x, z) + 8, z).mesh);
+    return { group, dispose: () => list.forEach((e) => e.dispose?.()) };
   }
 
   addEntity(chunk, e) {
@@ -246,6 +273,7 @@ export class World {
   smash(entity, p, r) {
     if (entity.smash?.(p, r)) return;
     this.scene.remove(entity.object);
+    entity.dispose?.();
     this.entities = this.entities.filter((e) => e !== entity);
     const chunk = this.chunks.get(entity.chunk);
     if (chunk) chunk.entities = chunk.entities.filter((e) => e !== entity);
