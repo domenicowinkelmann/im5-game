@@ -43,6 +43,13 @@ test('a spin never pays more than three powerups', () => {
   assert.equal(SLOT.cost, 1);
 });
 
+test('a spin pays at most half a powerup on average and most spins pay nothing', () => {
+  const sum = SLOT.wins.reduce((s, [, w]) => s + w, 0);
+  const mean = SLOT.wins.reduce((s, [count, w]) => s + count * w, 0) / sum;
+  assert.ok(mean <= 0.5, `mean ${mean}`);
+  assert.ok(SLOT.wins.find(([count]) => count === 0)[1] / sum > 0.5);
+});
+
 test('distribution follows the weights', () => {
   const n = 20000;
   const counts = new Map();

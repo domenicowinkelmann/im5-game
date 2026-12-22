@@ -354,8 +354,7 @@ test('mock slot, roulette and powerups behave like the server', async () => {
   const payout = bets.reduce((sum, b) => sum + (betWins({ pick: null, ...b }, spin.number) ? betPayout(b.bet, b.stake) : 0), 0);
   assert.equal(spin.payout, payout);
   if (spin.number !== 17) assert.equal(spin.item, null);
-  else assert.ok(spin.item);
-  coins += spin.payout + spin.refund - 35;
+  coins += spin.payout + spin.refund - 35 - spin.fee;
   assert.equal(spin.profile.coins, coins);
   assert.equal(spin.profile.powerCoins, 0);
 

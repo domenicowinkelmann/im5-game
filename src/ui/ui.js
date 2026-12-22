@@ -6,7 +6,7 @@ import { api } from '../api/index.js';
 import { audio } from '../game/audio.js';
 import { portrait, cachedPortrait } from '../game/portraits.js';
 import { privacyHtml } from './privacy.js';
-import { pocketColor, isPowerSymbol, MIN_CHIP, itemTier } from '../shared/slots.js';
+import { pocketColor, isPowerSymbol, MIN_CHIP, itemTier, itemChance, rouletteFee } from '../shared/slots.js';
 
 const $ = (id) => document.getElementById(id);
 const SCREENS = ['menu', 'hud', 'gameover', 'slots', 'roulette', 'garage', 'account'];
@@ -79,6 +79,7 @@ export class UI {
     this.profile = null;
     this.garageCat = 'suit';
     this.spinning = false;
+    this.autoSpin = false;
     this.lastMult = 1;
     this.accountMode = 'signup';
     this.accountBusy = false;
@@ -132,6 +133,7 @@ export class UI {
       if (b) game.activatePowerup(b.dataset.kind);
     });
     $('btn-spin').onclick = () => this.spin();
+    $('btn-autospin').onclick = () => this.setAutoSpin(!this.autoSpin);
     window.addEventListener('keydown', (e) => {
       if (e.code !== 'Space' || e.repeat || this.blocked || isTyping(e.target)) return;
       if (this.current === 'slots') { e.preventDefault(); this.spin(); }
@@ -180,7 +182,10 @@ export class UI {
   showScreen(name) {
     for (const s of SCREENS) $(s).classList.toggle('hidden', s !== name);
     if (name !== 'roulette') this.wheel?.stop();
-    if (name !== 'slots') this.slotMachine?.stop();
+    if (name !== 'slots') {
+      this.slotMachine?.stop();
+      this.setAutoSpin(false);
+    }
     this.current = name;
     if (name !== 'hud') {
       this.setVignette(0);
@@ -323,7 +328,7 @@ export class UI {
     goPower.classList.toggle('hidden', !run.powerCoins);
     goPower.innerHTML = run.powerCoins ? `<span class="power-icon">⚡</span>+${run.powerCoins} Powerup-${run.powerCoins === 1 ? 'Münze' : 'Münzen'}` : '';
     $('go-hint').textContent = run.powerCoins > 0 ? `🎰 ${power} ⚡ – dreh am Automaten für Powerups!`
-      : coins >= MIN_CHIP ? '🎡 Setz deine Münzen am Roulette – Volltreffer bringt Skins!'
+      : coins >= MIN_CHIP ? '🎡 Setz deine Münzen am Roulette – ein Volltreffer kann Skins bringen!'
         : `🎡 Noch ${fmt(MIN_CHIP - coins)} Münzen bis zum ersten Chip!`;
     this.showScreen('gameover');
   }
@@ -522,8 +527,20 @@ export class UI {
   }
 
   setSlotControls(enabled) {
-    const off = !enabled || !this.profile || (this.profile.powerCoins ?? 0) < SLOT.cost;
-    $('btn-spin').disabled = off || !this.slotMachine;
+    const broke = !this.profile || (this.profile.powerCoins ?? 0) < SLOT.cost;
+    $('btn-spin').disabled = !enabled || broke || !this.slotMachine;
+    $('btn-autospin').disabled = !this.slotMachine || (broke && !this.autoSpin);
+  }
+
+  setAutoSpin(on) {
+    clearTimeout(this._autoT);
+    this.autoSpin = on;
+    const b = $('btn-autospin');
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+    b.textContent = on ? 'Stopp' : 'Auto';
+    if (on && !this.spinning) this.spin();
+    else this.setSlotControls(!this.spinning);
   }
 
   async openSlots() {
@@ -542,6 +559,7 @@ export class UI {
     if (this.spinning || this.current !== 'slots' || !this.slotMachine) return;
     if (!this.profile || (this.profile.powerCoins ?? 0) < SLOT.cost) {
       this.slotMessage('Zu wenig Powerup-Münzen – flieg eine Runde!');
+      if (this.autoSpin) this.setAutoSpin(false);
       return;
     }
     audio.ensure();
@@ -560,6 +578,7 @@ export class UI {
     } catch (e) {
       this.slotMessage(e.message);
       this.spinning = false;
+      this.setAutoSpin(false);
       await this.refreshProfile();
       return;
     }
@@ -588,6 +607,9 @@ export class UI {
     this.showSlotResult(res);
     this.spinning = false;
     this.setProfile(this.profile);
+    if (!this.autoSpin) return;
+    if (this.current !== 'slots' || (this.profile.powerCoins ?? 0) < SLOT.cost) this.setAutoSpin(false);
+    else this._autoT = setTimeout(() => this.spin(), res.count ? 1500 : 700);
   }
 
   flashBanner(text, cls = '', color = '') {
@@ -881,7 +903,7 @@ export class UI {
     const coins = this.profile?.coins ?? 0;
     const total = this.tableTotal();
     const k = betKey(bet, at);
-    if (total + this.rChip > coins) return this.tableNote('Zu wenig Münzen für diesen Chip.');
+    if (total + this.rChip + rouletteFee(total + this.rChip) > coins) return this.tableNote('Zu wenig Münzen für diesen Chip.');
     if (total + this.rChip > ROULETTE.maxTotal) return this.tableNote(`Höchsteinsatz ${fmt(ROULETTE.maxTotal)} Münzen pro Dreh.`);
     if (!this.rBets.has(k) && this.rBets.size >= ROULETTE.maxBets) return this.tableNote(`Höchstens ${ROULETTE.maxBets} Felder pro Dreh.`);
     const cur = this.rBets.get(k);
@@ -938,23 +960,23 @@ export class UI {
     document.querySelectorAll('#r-chips .r-chip').forEach((el) => {
       const chip = Number(el.dataset.chip);
       el.setAttribute('aria-checked', String(chip === this.rChip));
-      el.disabled = this.rouletteSpinning || chip > coins - total;
+      el.disabled = this.rouletteSpinning || total + chip + rouletteFee(total + chip) > coins;
     });
     const info = $('r-info');
     info.classList.remove('warn');
     info.replaceChildren();
     const strong = (t) => { const b = document.createElement('b'); b.textContent = t; return b; };
     if (!total) {
-      info.append('Chip wählen, dann auf Zahlen oder Felder tippen. ', strong(`Zahl: ×${ROULETTE.bets.number.payout} + Skin`),
-        ` · ab ${FIGURE_STAKE} auf einer Zahl: `, strong('👑 Figur'));
+      info.append('Chip wählen, dann auf Zahlen oder Felder tippen. ', strong(`Zahl: ×${ROULETTE.bets.number.payout} + Skin-Chance`),
+        ` · je höher der Einsatz, desto höher die Chance · ab ${FIGURE_STAKE}: `, strong('👑 Figur möglich'));
     } else {
       const top = Math.max(0, ...[...this.rBets.values()].filter((b) => b.bet === 'number').map((b) => b.stake));
       const tier = itemTier(top);
-      info.append('Einsatz ', strong(`${fmt(total)} Münzen`), ` auf ${this.rBets.size} ${this.rBets.size === 1 ? 'Feld' : 'Feldern'}`);
-      if (tier) info.append(' · Volltreffer: ', strong(tier.weights.mythic ? 'Skin oder 👑 Figur' : 'Skin'));
-      if (total > coins) info.append(' · ', strong('mehr als dein Guthaben'));
+      info.append('Einsatz ', strong(`${fmt(total)} Münzen`), ` + ${fmt(rouletteFee(total))} Tischgebühr auf ${this.rBets.size} ${this.rBets.size === 1 ? 'Feld' : 'Feldern'}`);
+      if (tier) info.append(' · Volltreffer: ', strong(`${Math.round(itemChance(top) * 100)} % Chance auf ${tier.weights.mythic ? 'Skin oder 👑 Figur' : 'Skin'}`));
+      if (total + rouletteFee(total) > coins) info.append(' · ', strong('mehr als dein Guthaben'));
     }
-    $('btn-roulette-spin').disabled = this.rouletteSpinning || !total || total > coins;
+    $('btn-roulette-spin').disabled = this.rouletteSpinning || !total || total + rouletteFee(total) > coins;
     $('btn-r-undo').disabled = this.rouletteSpinning || !this.rSteps.length;
     $('btn-r-clear').disabled = this.rouletteSpinning || !this.rBets.size;
   }
@@ -1014,7 +1036,7 @@ export class UI {
       await this.refreshProfile();
       return;
     }
-    $('roulette-coins').textContent = fmt(startCoins - total);
+    $('roulette-coins').textContent = fmt(startCoins - total - (res.fee ?? 0));
     audio.lever();
     await this.wheel.spin(res.number, reducedMotion());
     this.rouletteSpinning = false;
@@ -1026,7 +1048,7 @@ export class UI {
     document.querySelector(`#r-numbers [data-key="${betKey('number', res.number)}"]`)?.classList.add('hit');
     for (const b of res.bets) if (b.win) document.querySelector(`#roulette [data-key="${betKey(b.bet, b.pick)}"]`)?.classList.add('won');
     this.game.applyProfile(res.profile);
-    this.countCoins($('roulette-coins'), startCoins - total, res.profile.coins);
+    this.countCoins($('roulette-coins'), startCoins - total - (res.fee ?? 0), res.profile.coins);
     this.showRouletteResult(res, total);
     if (res.item && !res.duplicate && await this.game.slotNudge()) this.openAccount('signup');
   }

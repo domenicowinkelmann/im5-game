@@ -3,7 +3,7 @@ import {
   SLOT, START_COINS, DOUBLE, ACCOUNT, PLAYTIME, SESSION, PRIVACY, ADS, NUDGE, PLACEMENTS, OUTCOMES, STATS_OUTCOMES,
   POWERUP_ORDER, cleanEvent, cleanContext, noPowerups,
 } from '../shared/economy.js';
-import { rollSlot, rollRoulette, cleanWager, rouletteItem } from '../shared/slots.js';
+import { rollSlot, rollRoulette, cleanWager, rouletteItem, rouletteFee } from '../shared/slots.js';
 import { validateRun, fitsElapsed } from '../shared/runs.js';
 import { decide } from '../shared/engagement.js';
 
@@ -283,19 +283,20 @@ export const mockApi = {
     await wait(180);
     const wager = cleanWager(input);
     if (!wager) throw new Error('Ungültiger Einsatz');
-    if (state.coins < wager.total) throw new Error('Zu wenig Münzen');
+    const fee = rouletteFee(wager.total);
+    if (state.coins < wager.total + fee) throw new Error('Zu wenig Münzen');
     const gap = state.rouletteSpins.length ? Date.now() - state.rouletteSpins[0].at : Infinity;
     const slotMs = gap <= PLAYTIME.slotGapSeconds * 1000 ? gap : PLAYTIME.spinSeconds * 1000;
     state.playSlotMs += slotMs;
     const spin = rollRoulette(rng, wager);
     const { item, duplicate, refund } = rouletteItem(rng, spin.rarity, state.inventory);
     if (item && !duplicate) state.inventory.push(item.id);
-    state.coins += spin.payout + refund - wager.total;
+    state.coins += spin.payout + refund - wager.total - fee;
     state.rouletteSpins.unshift({ at: Date.now(), number: spin.number, total: wager.total, payout: spin.payout, slotMs, sessionNo: state.sessionNo });
     state.rouletteSpins = state.rouletteSpins.slice(0, 50);
     persist();
     return {
-      number: spin.number, color: spin.color, bets: spin.bets, payout: spin.payout,
+      number: spin.number, color: spin.color, bets: spin.bets, payout: spin.payout, fee,
       item, duplicate, refund, profile: profile(),
     };
   },

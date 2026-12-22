@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { startServer } from './helpers.js';
 import { validateRun, maxPowerCoinsFor, maxPowerupUses, powerupAllowance, coinAllowance } from '../../src/shared/runs.js';
 import {
-  rollRoulette, cleanWager, betWins, betPayout, pocketColor, itemTier, rouletteItem, MIN_CHIP,
+  rollRoulette, cleanWager, betWins, betPayout, pocketColor, itemTier, itemChance, rouletteItem, rouletteFee, MIN_CHIP,
 } from '../../src/shared/slots.js';
 import { ITEMS, getItem } from '../../src/shared/items.js';
 import {
@@ -128,6 +128,28 @@ test('payouts follow the odds and only a straight hit rolls an item', () => {
   assert.ok(zero.bets.every((b) => !b.win && b.payout === 0));
 });
 
+test('every roulette round costs a table fee of the stake, rounded up', () => {
+  assert.equal(ROULETTE.fee, 0.02);
+  assert.equal(rouletteFee(10), 1);
+  assert.equal(rouletteFee(925), 19);
+  assert.equal(rouletteFee(5000), 100);
+  const all = Array.from({ length: 37 }, (_, n) => ({ bet: 'number', pick: n, stake: 25 }));
+  const wager = cleanWager({ bets: [...all, { bet: 'dozen1', stake: 100 }, { bet: 'dozen2', stake: 100 }, { bet: 'dozen3', stake: 100 }] });
+  const best = Math.max(...Array.from({ length: 37 }, (_, n) => rollRoulette(fixed(n, 999), wager).payout));
+  assert.ok(best - wager.total - rouletteFee(wager.total) < 0);
+});
+
+test('the item chance grows with the stake on the hit number and full coverage never guarantees one', () => {
+  const n = 17;
+  const small = cleanWager({ bets: [{ bet: 'number', pick: n, stake: MIN_CHIP }] });
+  const big = cleanWager({ bets: [{ bet: 'number', pick: n, stake: ROULETTE.itemStake }] });
+  assert.equal(rollRoulette(fixed(n, 999), small).rarity, null);
+  assert.notEqual(rollRoulette(fixed(n, 999), big).rarity, null);
+  assert.ok(itemChance(MIN_CHIP) < 0.1);
+  assert.equal(itemChance(ROULETTE.itemStake), 1);
+  assert.ok(Math.floor(ROULETTE.maxTotal / 37) < ROULETTE.itemStake);
+});
+
 test('item tiers grow with the stake on the number and figures need a big stake', () => {
   assert.equal(itemTier(MIN_CHIP - 1), null);
   assert.deepEqual(Object.keys(itemTier(MIN_CHIP).weights).sort(), ['common', 'rare']);
@@ -158,10 +180,10 @@ test('roulette takes coins, pays the odds and stores every spin', async () => {
   const uid = Number(g.profile.userId);
   assert.deepEqual(await app.call('POST', '/roulette', { token: g.token, body: { bets: [{ bet: 'blue', stake: 10 }] } }),
     { status: 400, body: { error: 'Ungültiger Einsatz' } });
-  await setCoins(uid, 30);
+  await setCoins(uid, 32);
   assert.deepEqual(await app.call('POST', '/roulette', { token: g.token, body: { bets: [{ bet: 'red', stake: 25 }, { bet: 'black', stake: 10 }] } }),
     { status: 400, body: { error: 'Zu wenig Münzen' } });
-  let coins = 30;
+  let coins = 32;
   for (const bets of [[{ bet: 'black', stake: 10 }], [{ bet: 'number', pick: 7, stake: 10 }, { bet: 'odd', stake: 10 }]]) {
     const wager = cleanWager({ bets });
     const res = await app.call('POST', '/roulette', { token: g.token, body: { bets } });
@@ -170,8 +192,8 @@ test('roulette takes coins, pays the odds and stores every spin', async () => {
     assert.equal(color, pocketColor(number));
     assert.equal(payout, wager.bets.reduce((sum, b) => sum + (betWins(b, number) ? betPayout(b.bet, b.stake) : 0), 0));
     if (number !== 7) assert.equal(item, null);
-    else if (!duplicate) assert.ok(profile.inventory.includes(item.id));
-    coins += payout + refund - wager.total;
+    else if (item && !duplicate) assert.ok(profile.inventory.includes(item.id));
+    coins += payout + refund - wager.total - rouletteFee(wager.total);
     assert.equal(profile.coins, coins);
     assert.equal(profile.powerCoins, 0);
   }
@@ -180,10 +202,10 @@ test('roulette takes coins, pays the odds and stores every spin', async () => {
   assert.deepEqual([rows[0].bet, rows[0].pick, rows[0].stake], ['black', null, 10]);
   assert.deepEqual([rows[1].bet, rows[1].stake], ['multi', 20]);
   assert.equal(rows[0].slot_ms, PLAYTIME.spinSeconds * 1000);
-  assert.equal(rows[0].coins_delta + rows[1].coins_delta, coins - 30);
+  assert.equal(rows[0].coins_delta + rows[1].coins_delta, coins - 32);
 });
 
-test('covering every number always hits and pays an item', async () => {
+test('covering every number always hits but only sometimes pays an item', async () => {
   const g = await agedGuest();
   const uid = Number(g.profile.userId);
   await setCoins(uid, 400);
@@ -192,8 +214,9 @@ test('covering every number always hits and pays an item', async () => {
   assert.equal(res.status, 200);
   const { payout, item, duplicate, refund, profile } = res.body;
   assert.equal(payout, 10 * ROULETTE.bets.number.payout);
+  assert.equal(profile.coins, 400 - 370 - rouletteFee(370) + payout + refund);
+  if (!item) return;
   assert.ok(['common', 'rare'].includes(item.rarity));
-  assert.equal(profile.coins, 400 - 370 + payout + refund);
   assert.equal(profile.inventory.includes(item.id), true);
   if (!duplicate) {
     const [row] = await app.pool.query('SELECT item_id FROM roulette_spins WHERE user_id = ?', [uid]);
@@ -210,7 +233,7 @@ test('parallel roulette spins never overspend coins', async () => {
   assert.ok(ok.length >= 2);
   assert.ok(results.filter((r) => r.status !== 200).every((r) => r.body.error === 'Zu wenig Münzen'));
   const [u] = await app.pool.query('SELECT coins FROM users WHERE id = ?', [uid]);
-  assert.equal(u.coins, 50 + ok.reduce((sum, r) => sum + r.body.payout - 20, 0));
+  assert.equal(u.coins, 50 + ok.reduce((sum, r) => sum + r.body.payout - 20 - r.body.fee, 0));
   assert.ok(u.coins >= 0);
 });
 
@@ -238,7 +261,7 @@ test('deleting a player removes powerups and roulette spins', async () => {
   const g = await agedGuest();
   const uid = Number(g.profile.userId);
   await givePowerups(uid, 'magnet', 1);
-  await setCoins(uid, 10);
+  await setCoins(uid, 11);
   assert.equal((await app.call('POST', '/roulette', { token: g.token, body: { bets: [{ bet: 'red', stake: 10 }] } })).status, 200);
   assert.equal((await app.call('POST', '/account/delete', { token: g.token, body: {} })).status, 200);
   const [p] = await app.pool.query('SELECT COUNT(*) AS n FROM powerups WHERE user_id = ?', [uid]);

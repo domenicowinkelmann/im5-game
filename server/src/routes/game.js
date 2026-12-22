@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { randomBytes, randomInt } from 'node:crypto';
 import { SLOT, DOUBLE, PLAYTIME, EVENT_LIMITS, POWERUP_ORDER, cleanEvent } from '../../../src/shared/economy.js';
-import { rollSlot, rollRoulette, cleanWager, rouletteItem } from '../../../src/shared/slots.js';
+import { rollSlot, rollRoulette, cleanWager, rouletteItem, rouletteFee } from '../../../src/shared/slots.js';
 import { getItem } from '../../../src/shared/items.js';
 import { validateRun, fitsElapsed } from '../../../src/shared/runs.js';
 import { tx, withConn, lockUser } from '../db.js';
@@ -134,12 +134,13 @@ export function gameRoutes({ pool, limits, auth }) {
     const uid = req.user.id;
     res.json(await tx(pool, async (conn) => {
       const user = await lockUser(conn, uid, 'coins, session_no');
-      if (user.coins < wager.total) throw new ApiError(400, MSG.notEnoughCoins);
+      const fee = rouletteFee(wager.total);
+      if (user.coins < wager.total + fee) throw new ApiError(400, MSG.notEnoughCoins);
       const slotMs = await slotTime(conn, 'roulette_spins', uid);
       const spin = rollRoulette(randomInt, wager);
       const { item, duplicate, refund } = rouletteItem(randomInt, spin.rarity, await ownedItems(conn, uid));
       if (item && !duplicate) await conn.query('INSERT IGNORE INTO inventory (user_id, item_id) VALUES (?, ?)', [uid, item.id]);
-      const delta = spin.payout + refund - wager.total;
+      const delta = spin.payout + refund - wager.total - fee;
       await conn.query('UPDATE users SET coins = coins + ?, play_slot_ms = play_slot_ms + ? WHERE id = ?', [delta, slotMs, uid]);
       const single = wager.bets.length === 1 ? wager.bets[0] : null;
       await conn.query(
@@ -149,7 +150,7 @@ export function gameRoutes({ pool, limits, auth }) {
           wager.total, JSON.stringify({ coins: spin.payout }), item?.id ?? null, delta, JSON.stringify(spin.bets), slotMs],
       );
       return {
-        number: spin.number, color: spin.color, bets: spin.bets, payout: spin.payout,
+        number: spin.number, color: spin.color, bets: spin.bets, payout: spin.payout, fee,
         item, duplicate, refund, profile: await loadProfile(conn, uid),
       };
     }));

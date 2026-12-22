@@ -640,6 +640,10 @@ label.consent-opt { cursor: pointer; }
 .casino-actions { display: grid; grid-template-columns: auto 1fr; gap: 8px 10px; align-items: center; }
 .r-actions { grid-template-columns: 1fr; }
 .slot-actions .paytable { grid-column: 1 / -1; order: -1; justify-content: flex-start; text-align: left; gap: 2px 12px; }
+.spin-group { display: flex; gap: 8px; align-items: stretch; justify-content: flex-end; }
+.spin-group .btn-primary { flex: 1; }
+.auto-spin { flex: none; width: auto; margin: 0; padding: 0 18px; font-size: 15px; }
+.auto-spin.on { background: var(--accent); color: #fff; box-shadow: 0 3px 0 rgba(160, 60, 0, 0.45); }
 .icon-back {
   position: absolute; top: 20px; left: 18px; z-index: 2; width: 42px; height: 42px; padding: 0; border: 0; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center; cursor: pointer; touch-action: manipulation;
@@ -673,6 +677,7 @@ label.consent-opt { cursor: pointer; }
   .casino-actions, .r-actions { grid-template-columns: 1fr auto; }
   .casino-actions > :first-child { justify-self: start; }
   .casino-actions > .btn-primary { min-width: 260px; padding-inline: 44px; }
+  .spin-group .btn-primary { min-width: 220px; padding-inline: 40px; }
   .r-tools { justify-content: flex-start; }
   .r-stake { flex-wrap: nowrap; }
   .r-stake .r-info { order: 0; flex: 1 1 auto; }

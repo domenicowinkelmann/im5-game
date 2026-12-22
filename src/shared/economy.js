@@ -49,6 +49,8 @@ export const ROULETTE = {
     dozen3: { label: '25–36', payout: 2.5 },
     number: { label: 'Zahl', payout: 30 },
   },
+  itemStake: 250,
+  fee: 0.02,
   itemTiers: [
     { min: 500, weights: { legendary: 60, mythic: 40 } },
     { min: 150, weights: { epic: 50, legendary: 40, mythic: 10 } },
@@ -71,7 +73,7 @@ export const RARITIES = {
 };
 export const SLOT = {
   cost: 1,
-  wins: [[0, 40], [1, 38], [2, 17], [3, 5]],
+  wins: [[0, 68], [1, 26], [2, 5], [3, 1]],
   fillers: ['🍀', '🪂', '🦅', '⭐', '🔥'],
 };
 export const SLOT_SYMBOLS = [...POWERUP_ORDER.map((k) => POWERUPS[k].icon), ...SLOT.fillers];

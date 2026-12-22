@@ -78,6 +78,10 @@ export const betPayout = (bet, stake) => Math.floor(stake * ROULETTE.bets[bet].p
 
 export const itemTier = (stake) => ROULETTE.itemTiers.find((t) => stake >= t.min) ?? null;
 
+export const itemChance = (stake) => Math.min(1, stake / ROULETTE.itemStake);
+
+export const rouletteFee = (total) => Math.ceil(total * ROULETTE.fee);
+
 export function rollRoulette(rng, wager) {
   const number = rng(37);
   const bets = wager.bets.map((b) => {
@@ -87,7 +91,8 @@ export function rollRoulette(rng, wager) {
   const payout = bets.reduce((sum, b) => sum + b.payout, 0);
   const hit = bets.find((b) => b.bet === 'number' && b.win);
   const tier = hit ? itemTier(hit.stake) : null;
-  const rarity = tier ? weighted(rng, Object.entries(tier.weights)) : null;
+  const lucky = !!tier && rng(1000) < Math.round(itemChance(hit.stake) * 1000);
+  const rarity = lucky ? weighted(rng, Object.entries(tier.weights)) : null;
   return { number, color: pocketColor(number), bets, payout, rarity };
 }
 
