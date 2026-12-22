@@ -107,6 +107,80 @@ class GameAudio {
     for (let i = 0; i < 14; i++) this.tone(1500 + Math.random() * 900, 0.1, 'triangle', 0.08, 0.55 + i * 0.07);
   }
 
+  noiseBurst({ dur = 0.6, from = 1200, to = 80, type = 'lowpass', vol = 0.8, when = 0 } = {}) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime + when;
+    const src = this.ctx.createBufferSource(); src.buffer = this.noiseBuffer(Math.max(0.2, dur + 0.1));
+    const f = this.ctx.createBiquadFilter(); f.type = type; f.frequency.setValueAtTime(from, t);
+    f.frequency.exponentialRampToValueAtTime(to, t + dur);
+    const g = this.ctx.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    src.connect(f).connect(g).connect(this.master); src.start(t); src.stop(t + dur + 0.1);
+  }
+
+  sweep(from, to, dur, type = 'sawtooth', vol = 0.12, when = 0) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime + when;
+    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.type = type; o.frequency.setValueAtTime(from, t); o.frequency.exponentialRampToValueAtTime(to, t + dur);
+    g.gain.setValueAtTime(0.001, t); g.gain.linearRampToValueAtTime(vol, t + 0.03); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g).connect(this.master); o.start(t); o.stop(t + dur + 0.05);
+  }
+
+  powerup(kind) {
+    if (kind === 'jetpack') {
+      this.noiseBurst({ dur: 1.2, from: 300, to: 3200, type: 'bandpass', vol: 0.6 });
+      this.sweep(110, 880, 0.9, 'sawtooth', 0.1);
+    } else if (kind === 'shield') {
+      this.sweep(180, 720, 0.5, 'square', 0.08);
+      [523, 784, 1046].forEach((f, i) => this.tone(f, 0.3, 'triangle', 0.14, 0.2 + i * 0.07));
+    } else {
+      for (let i = 0; i < 6; i++) this.sweep(600 + i * 120, 1800 + i * 200, 0.12, 'square', 0.05, i * 0.06);
+    }
+  }
+
+  powerdown() { this.sweep(700, 160, 0.45, 'triangle', 0.12); }
+
+  powerCoin() {
+    [988, 1319, 1568, 1976, 2637].forEach((f, i) => this.tone(f, 0.22, 'triangle', 0.16, i * 0.05));
+    this.sweep(400, 2400, 0.35, 'sine', 0.08);
+  }
+
+  boom() {
+    this.noiseBurst({ dur: 0.9, from: 2400, to: 60, vol: 1 });
+    this.tone(55, 0.5, 'sine', 0.5);
+    this.tone(41, 0.6, 'sine', 0.35, 0.08);
+  }
+
+  wheelTick() { this.tone(2200 + Math.random() * 300, 0.025, 'square', 0.06); }
+
+  bigWin() {
+    const seq = [523, 659, 784, 1046, 784, 1046, 1318, 1568];
+    seq.forEach((f, i) => { this.tone(f, 0.18, 'square', 0.09, i * 0.09); this.tone(f / 2, 0.18, 'triangle', 0.1, i * 0.09); });
+    for (let i = 0; i < 18; i++) this.tone(1800 + Math.random() * 1400, 0.08, 'triangle', 0.06, 0.8 + i * 0.05);
+  }
+
+  megaMusic(seconds = 8) {
+    if (!this.ctx) return;
+    const beat = 60 / 150;
+    const bass = [131, 131, 196, 131, 175, 175, 147, 196];
+    const lead = [523, 659, 784, 1046, 988, 784, 659, 784, 880, 1046, 1318, 1046, 988, 784, 880, 988];
+    const steps = Math.floor(seconds / (beat / 2));
+    for (let i = 0; i < steps; i++) {
+      const when = i * beat / 2;
+      if (i % 2 === 0) this.tone(bass[(i / 2) % bass.length], beat * 0.9, 'square', 0.11, when);
+      this.tone(lead[i % lead.length], beat * 0.45, 'square', 0.06, when);
+      if (i % 4 === 2) this.noiseBurst({ dur: 0.09, from: 9000, to: 4000, type: 'highpass', vol: 0.25, when });
+      if (i % 4 === 0) this.tone(70, 0.14, 'sine', 0.45, when);
+      if (i % 16 === 15) this.sweep(400, 2400, 0.4, 'sawtooth', 0.05, when);
+    }
+    for (let i = 0; i < 4; i++) this.tone(2093, 0.4, 'triangle', 0.08, seconds - 0.8 + i * 0.12);
+  }
+
+  partyHorn() {
+    this.sweep(330, 660, 0.25, 'sawtooth', 0.14);
+    this.sweep(660, 990, 0.3, 'sawtooth', 0.12, 0.22);
+  }
+
   win(rarity) {
     const seq = {
       coins: [660, 880],

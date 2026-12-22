@@ -48,12 +48,14 @@ export async function render(ctx) {
     pageHead('Werbung & Erinnerungen', periodText(data),
       rangeControl(ctx, { key: 'days', value: days, options: DAY_OPTIONS, max: ADMIN.days.max, unit: 'Tage' })),
     kpiRow(
-      kpiTile({ label: 'Interstitials', value: formatNumber(ads.shown), sub: `gezeigt ${decisionsPeriod(data, days)}`, spark: adSeries[0].values }),
+      kpiTile({ label: 'Interstitials', value: formatNumber(ads.shown), sub: `gezeigt ${decisionsPeriod(data, days)}` }),
       kpiTile({ label: 'Weiterspielquote', value: formatPercent(ads.continueRate.rate), sub: `${count(ads.continueRate.continued, ads.continueRate.shown)} gezeigten (mit Einwilligung)` }),
-      kpiTile({ label: 'Verdopplungen', value: formatNumber(rewarded.doubled), sub: `${formatPercent(rewarded.doubleRate)} von ${formatNumber(rewarded.runs)} Runs`, spark: doubleSeries[0].values }),
-      kpiTile({ label: 'Erinnerungen', value: formatNumber(total.shown + total.archivedShown), sub: `${decisionsPeriod(data, days)}, davon ${formatNumber(total.archivedShown)} an inzwischen gelöschte Gäste` }),
-      kpiTile({ label: 'Erinnerungen mit Signup', value: formatPercent(total.signupRate), sub: `${count(total.signups, total.shown + total.archivedShown)} mit Registrierung innerhalb 24 h` }),
-      kpiTile({ label: 'Registrierungen nach Erinnerung', value: formatNumber(total.registrations), sub: 'innerhalb 24 h, jede Registrierung einmal' }),
+      kpiTile({ label: 'Verdopplungen', value: formatNumber(rewarded.doubled), sub: `${formatPercent(rewarded.doubleRate)} von ${formatNumber(rewarded.runs)} Runs` }),
+      kpiTile({
+        label: 'Erinnerungen mit Signup',
+        value: formatPercent(total.signupRate),
+        sub: `${count(total.signups, total.shown + total.archivedShown)} Erinnerungen, ${formatNumber(total.registrations)} Registrierungen innert 24 h`,
+      }),
     ),
     grid(
       figure({

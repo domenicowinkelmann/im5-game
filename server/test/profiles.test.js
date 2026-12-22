@@ -320,6 +320,7 @@ async function playedGuest(stats) {
   await sql('UPDATE users SET created_at = NOW(3) - INTERVAL 4 DAY WHERE id = ?', [g.uid]);
   assert.equal((await app.call('POST', '/session', { token: g.token, body: { tzOffset: 60, touch: true }, headers: { 'User-Agent': IPHONE } })).status, 200);
   assert.equal((await app.call('POST', '/runs', { token: g.token, body: RUN })).status, 200);
+  await app.pool.query('UPDATE users SET power_coins = 1 WHERE id = ?', [g.uid]);
   assert.equal((await app.call('POST', '/spin', { token: g.token })).status, 200);
   return g;
 }

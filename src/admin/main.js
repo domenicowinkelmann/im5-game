@@ -1,5 +1,5 @@
 import '@fontsource/rubik/400.css';
-import '@fontsource/rubik/600.css';
+import '@fontsource/rubik/500.css';
 import '@fontsource/lilita-one/400.css';
 import './admin.css';
 import { h, message } from './dom.js';
@@ -89,7 +89,7 @@ function showLogin(error = null) {
   const submit = h('button', { type: 'submit', class: 'btn btn-primary', text: 'Anmelden' });
   const form = h('form', { class: 'card login', novalidate: true },
     h('h1', { text: 'Anmelden' }),
-    h('p', { class: 'sub', text: 'Nur für Konten mit Admin-Rechten.' }),
+    h('p', { class: 'sub', text: 'Nur für Konten mit Admin-Rechten' }),
     h('label', { for: 'login-name', text: 'Benutzername' }), name,
     h('label', { for: 'login-pass', text: 'Passwort' }), pass,
     err, submit);

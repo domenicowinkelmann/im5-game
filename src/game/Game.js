@@ -1,25 +1,42 @@
 import * as THREE from 'three';
 import { World } from './World.js';
-import { Player } from './Player.js';
+import { Player, jetTrack, jetLanes, trackX, trackY } from './Player.js';
 import { Input } from './Input.js';
 import { audio } from './audio.js';
 import { api } from '../api/index.js';
 import { collectContext } from '../api/context.js';
 import { showRewardedAd, showInterstitial } from '../ads/adHooks.js';
-import { COIN_TYPES, MULTIPLIER, TUNNEL_BONUS, STYLE_PER_SECOND, ACCOUNT, ADS } from '../shared/economy.js';
+import { Atmosphere, SUN_DIR, SUN_COLOR } from './atmosphere.js';
+import { detectQuality, createPost, pixelRatioFor } from './postfx.js';
+import { createBackdrop, FRONT_LAYER } from './backdrop.js';
+import {
+  COIN_TYPES, MULTIPLIER, TUNNEL_BONUS, STYLE_PER_SECOND, ACCOUNT, ADS, POWERUPS, POWERUP_ORDER, POWERUP_RULES, noPowerups,
+  DIFFICULTY, CHUNK_LENGTH,
+} from '../shared/economy.js';
 
-const HORIZON = new THREE.Color('#a9cbed');
+const HORIZON = new THREE.Color('#b9cfe2');
+const SHADOW_EXTENT = { high: 120, low: 90 };
+const SHADOW_SIZE = { high: 2048, low: 1024 };
 const clamp = THREE.MathUtils.clamp;
+const SHOW_SPIN = 0.55;
 const ENGAGE_TIMEOUT_MS = 2500;
 
 function makeSky() {
-  const geo = new THREE.SphereGeometry(1400, 32, 16);
-  const top = new THREE.Color('#2f78cf'), bottom = new THREE.Color('#dce8f3');
-  const pos = geo.attributes.position, col = new Float32Array(pos.count * 3), c = new THREE.Color();
+  const geo = new THREE.SphereGeometry(1400, 64, 32);
+  const top = new THREE.Color('#1d5fbf'), mid = new THREE.Color('#5d9ade'), haze = new THREE.Color('#dfe7ee');
+  const bottom = new THREE.Color('#d7e2ea'), glow = new THREE.Color('#ffd9a8'), core = new THREE.Color('#fff1d6');
+  const pos = geo.attributes.position, col = new Float32Array(pos.count * 3), c = new THREE.Color(), dir = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
-    const y = pos.getY(i) / 1400;
-    if (y > 0) c.copy(HORIZON).lerp(top, Math.pow(y, 0.55));
-    else c.copy(HORIZON).lerp(bottom, Math.min(1, -y * 3));
+    dir.fromBufferAttribute(pos, i).normalize();
+    const y = dir.y;
+    if (y > 0) {
+      c.copy(HORIZON).lerp(mid, Math.min(1, Math.pow(y / 0.32, 0.8)));
+      if (y > 0.32) c.lerp(top, Math.pow((y - 0.32) / 0.68, 0.7));
+      c.lerp(haze, Math.max(0, 1 - y / 0.08) * 0.5);
+    } else c.copy(HORIZON).lerp(bottom, Math.min(1, -y * 3));
+    const sun = Math.max(0, dir.dot(SUN_DIR));
+    c.lerp(glow, Math.pow(sun, 6) * 0.55 + Math.max(0, 0.18 - Math.abs(y)) * Math.pow(sun, 2) * 1.6);
+    c.lerp(core, Math.pow(sun, 60) * 0.7);
     col.set([c.r, c.g, c.b], i * 3);
   }
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
@@ -31,22 +48,40 @@ function makeSky() {
 export class Game {
   constructor(canvas, ui) {
     this.ui = ui;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.quality = detectQuality();
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: this.quality !== 'high', powerPreference: 'high-performance' });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.04;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     this.scene = new THREE.Scene();
     this.scene.background = HORIZON;
-    this.scene.fog = new THREE.Fog(HORIZON, 220, 880);
+    this.scene.fog = new THREE.Fog(HORIZON, 240, 900);
     this.camera = new THREE.PerspectiveCamera(70, 1, 0.5, 1800);
 
-    this.scene.add(new THREE.HemisphereLight('#dbeaff', '#5a4b3a', 1.1));
-    const sun = new THREE.DirectionalLight('#fff1d8', 2.4);
-    sun.position.set(-60, 100, 35);
-    this.scene.add(sun);
+    this.scene.add(new THREE.HemisphereLight('#b4d0f2', '#5d6440', 0.95));
+    this.sun = new THREE.DirectionalLight(SUN_COLOR, 2.8);
+    this.sun.castShadow = true;
+    const ext = SHADOW_EXTENT[this.quality];
+    const sc = this.sun.shadow;
+    sc.mapSize.set(SHADOW_SIZE[this.quality], SHADOW_SIZE[this.quality]);
+    Object.assign(sc.camera, { left: -ext, right: ext, top: ext, bottom: -ext, near: 1, far: 1100 });
+    sc.camera.updateProjectionMatrix();
+    sc.bias = -0.0006;
+    sc.normalBias = 0.35;
+    sc.radius = this.quality === 'high' ? 2.2 : 1.4;
+    sc.intensity = 0.82;
+    this.shadowTexel = (ext * 2) / SHADOW_SIZE[this.quality];
+    this.sunRot = new THREE.Matrix4().lookAt(SUN_DIR, new THREE.Vector3(), new THREE.Vector3(0, 1, 0));
+    this.sunRotInv = this.sunRot.clone().transpose();
+    this._sc = new THREE.Vector3();
+    this.scene.add(this.sun, this.sun.target);
     this.sky = makeSky();
     this.scene.add(this.sky);
+    this.atmosphere = new Atmosphere(this.scene, this.quality);
+    this.post = createPost(this.renderer, this.scene, this.camera, this.quality);
+    this.backdrop = createBackdrop(this.renderer);
 
     this.world = new World(this.scene);
     this.player = new Player(this.scene);
@@ -62,6 +97,12 @@ export class Game {
     this.clock = new THREE.Clock();
     this.t = 0;
     this.menuPos = new THREE.Vector3();
+    this.showSpin = 0;
+    this.showVel = SHOW_SPIN;
+    this.showDrag = null;
+    this.showOn = false;
+    this.calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.bindShowcaseDrag();
     this.camPos = new THREE.Vector3();
     this.camLook = new THREE.Vector3();
     this.shake = 0;
@@ -73,6 +114,12 @@ export class Game {
     this.resize();
 
     window.addEventListener('keydown', (e) => {
+      const kind = POWERUP_ORDER.find((k) => POWERUPS[k].key === e.code || POWERUPS[k].key.replace('Digit', 'Numpad') === e.code);
+      if (kind && this.state === 'playing' && !e.repeat) {
+        e.preventDefault();
+        this.activatePowerup(kind);
+        return;
+      }
       if (e.code !== 'Space' && e.code !== 'Enter') return;
       if (this.state !== 'dead' || this.ui.current !== 'gameover' || this.ui.blocked || this.leaving) return;
       if (e.target instanceof HTMLButtonElement && e.target.id !== 'btn-retry') return;
@@ -83,9 +130,26 @@ export class Game {
 
   resize() {
     const w = window.innerWidth, h = window.innerHeight;
+    const ratio = pixelRatioFor(this.quality, w, h);
+    this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(w, h, false);
+    this.post?.setSize(w, h, ratio);
+    this.backdrop.setSize();
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+  }
+
+  updateLight() {
+    const focus = this.state === 'menu' ? this.menuPos : this.player.pos;
+    const f = this._sc.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    f.y = 0;
+    f.normalize().multiplyScalar(SHADOW_EXTENT[this.quality] * 0.45).add(focus);
+    f.applyMatrix4(this.sunRotInv);
+    f.x = Math.round(f.x / this.shadowTexel) * this.shadowTexel;
+    f.y = Math.round(f.y / this.shadowTexel) * this.shadowTexel;
+    f.applyMatrix4(this.sunRot);
+    this.sun.target.position.copy(f);
+    this.sun.position.copy(SUN_DIR).multiplyScalar(520).add(f);
   }
 
   newSeed() { return (Math.random() * 1e9) | 0; }
@@ -183,7 +247,7 @@ export class Game {
 
   async slotNudge() {
     const d = await this.engage('slot_item', { newItem: true });
-    const nudge = !this.ui.blocked && this.ui.current === 'slots' ? d?.nudge : null;
+    const nudge = !this.ui.blocked && ['slots', 'roulette'].includes(this.ui.current) ? d?.nudge : null;
     this.dropUnshown(d, nudge);
     return !!nudge && await this.ui.showNudge(nudge) === 'clicked';
   }
@@ -213,6 +277,7 @@ export class Game {
     } else {
       this.toMenu();
       if (next === 'slots') this.ui.openSlots();
+      if (next === 'roulette') this.ui.openRoulette();
     }
   }
 
@@ -226,6 +291,7 @@ export class Game {
       time: 0, distance: 0, coins: 0, style: 0, tunnels: 0,
       mult: 1, maxMult: 1, nearTime: 0, farTime: 0,
       coinsByType: { bronze: 0, silver: 0, gold: 0, diamond: 0 },
+      powerCoins: 0, used: noPowerups(), active: {}, grace: 0, jetSpawnZ: 0,
       cause: '',
       afterAd: this.adAwaitingPlay && performance.now() <= this.adAwaitingPlay.until ? this.adAwaitingPlay.id : null,
     };
@@ -233,10 +299,95 @@ export class Game {
     this.lastRunId = null;
     this.lastNewHighscore = false;
     this.state = 'playing';
+    this.syncEffects();
     this.ui.showScreen('hud');
+    this.ui.updatePowerbar(this.powerupState());
     this.ui.showHint();
     this.snapCamera();
     api.trackEvent('run_start');
+  }
+
+  available(kind) {
+    return (this.profile?.powerups?.[kind] ?? 0) - (this.run?.used[kind] ?? 0);
+  }
+
+  powerupState() {
+    const r = this.run;
+    return POWERUP_ORDER.map((kind) => ({
+      kind,
+      count: this.available(kind),
+      active: r?.active[kind] > 0 ? r.active[kind] / POWERUPS[kind].seconds : 0,
+    }));
+  }
+
+  activatePowerup(kind) {
+    const r = this.run;
+    if (this.state !== 'playing' || !POWERUPS[kind] || r.active[kind] > 0 || this.available(kind) <= 0) return;
+    r.used[kind]++;
+    r.active[kind] = POWERUPS[kind].seconds;
+    if (kind === 'jetpack') {
+      const p = this.player;
+      p.startJet(jetTrack(this.world.terrain, p.pos.x, p.pos.z, p.pace));
+      r.jetSpawnZ = p.pos.z - POWERUPS.jetpack.coinStart * p.pace;
+      this.shake = Math.max(this.shake, 0.5);
+    }
+    this.syncEffects();
+    this.ui.banner(`${POWERUPS[kind].icon} ${POWERUPS[kind].label.toUpperCase()}!`, 'power');
+    this.ui.updatePowerbar(this.powerupState());
+    audio.powerup(kind);
+    api.trackEvent('powerup_use', { kind });
+  }
+
+  syncEffects() {
+    const a = this.run?.active ?? {};
+    this.player.setEffects({
+      jetpack: a.jetpack > 0, shield: a.shield > 0, magnet: a.magnet > 0, grace: (this.run?.grace ?? 0) > 0,
+    });
+  }
+
+  tickPowerups(dt) {
+    const r = this.run;
+    let changed = false;
+    for (const kind of POWERUP_ORDER) {
+      if (!(r.active[kind] > 0)) continue;
+      const track = kind === 'jetpack' && this.player.track;
+      r.active[kind] = track ? Math.max(0, (this.player.pos.z - track.z1) / track.speed) : r.active[kind] - dt;
+      if (r.active[kind] <= 0) {
+        r.active[kind] = 0;
+        changed = true;
+        if (kind === 'jetpack') this.player.endJet();
+        if (kind === 'jetpack' || kind === 'shield') r.grace = POWERUP_RULES.graceSeconds;
+        audio.powerdown();
+      }
+    }
+    if (r.grace > 0) {
+      r.grace -= dt;
+      if (r.grace <= 0) { r.grace = 0; changed = true; }
+    }
+    if (changed) this.syncEffects();
+    if (r.active.jetpack > 0) this.spawnJetCoins();
+  }
+
+  spawnJetCoins() {
+    const r = this.run, p = this.player, t = p.track;
+    if (!t) return;
+    const lanes = jetLanes(), lead = POWERUPS.jetpack.coinLead * p.pace;
+    while (r.jetSpawnZ > p.pos.z - lead && r.jetSpawnZ > t.z1 + 2) {
+      const z = r.jetSpawnZ, x = trackX(t, z), y = trackY(t, z);
+      for (const dx of lanes) this.world.addCoinAt('gold', x + dx, y, z);
+      r.jetSpawnZ -= t.spacing;
+    }
+  }
+
+  smashed(entity) {
+    const p = this.player;
+    this.world.smash(entity, p.pos, 0.9);
+    this.spawnDebris(p.pos, true);
+    this.shake = Math.max(this.shake, 0.7);
+    const s = this.toScreen(p.pos);
+    this.ui.popup('BOOM!', s.x, s.y - 40, 'boom');
+    this.ui.flash();
+    audio.boom();
   }
 
   score() {
@@ -250,7 +401,8 @@ export class Game {
     this.crashTimer = 1.1;
     this.run.cause = cause;
     this.player.group.visible = false;
-    this.spawnDebris();
+    this.player.setEffects({});
+    this.spawnDebris(this.player.pos);
     this.shake = 1;
     audio.crash();
     audio.setWind(0);
@@ -269,6 +421,8 @@ export class Game {
       tunnels: r.tunnels,
       cause: r.cause,
       coinsByType: r.coinsByType,
+      powerCoins: r.powerCoins,
+      powerups: r.used,
     };
     let res = null, error = null;
     try { res = await api.submitRun(payload); } catch (e) { error = e.message; }
@@ -323,30 +477,53 @@ export class Game {
     }
     this.updateDebris(dt);
     this.updateCamera(dt);
+    if (this.state === 'menu') this.updateShowcase(dt);
     this.sky.position.copy(this.camera.position);
-    this.renderer.render(this.scene, this.camera);
+    this.updateLight();
+    this.atmosphere.update(this.camera, this.world.terrain, this.t);
+    const soft = this.state === 'menu' && (this.ui.current === 'menu' || this.ui.current === 'garage');
+    if (soft || this.softLayer) {
+      const layer = soft ? FRONT_LAYER : 0;
+      this.player.group.traverse((o) => o.layers.set(layer));
+      this.softLayer = soft;
+    }
+    if (soft) this.backdrop.render(this.scene, this.camera, this.player.group.visible);
+    else if (this.post) this.post.render();
+    else this.renderer.render(this.scene, this.camera);
   }
 
   updatePlaying(dt) {
     const p = this.player, r = this.run;
+    p.pace = 1 + DIFFICULTY.pace * Math.min(DIFFICULTY.max, r.distance / (DIFFICULTY.rampChunks * CHUNK_LENGTH));
     p.update(dt, this.input.update(dt), this.world.terrain, this.t);
     this.world.update(dt, this.t, p.pos);
     r.time += dt;
     r.distance = Math.max(r.distance, -p.pos.z);
+    this.tickPowerups(dt);
+    const jet = r.active.jetpack > 0, shield = r.active.shield > 0, grace = r.grace > 0;
 
-    if (p.clearance < 0.7) return this.crash('Bodenkontakt');
-    const cause = this.world.checkHit(p.pos, 0.9);
-    if (cause) return this.crash(cause);
+    if (p.clearance < 0.7) {
+      if (!(shield || grace || jet)) return this.crash('Bodenkontakt');
+      p.bounce(this.world.terrain);
+      this.shake = Math.max(this.shake, 0.4);
+    }
+    const hit = this.world.hitEntity(p.pos, 0.9);
+    if (hit) {
+      if (shield) this.smashed(hit.entity);
+      else if (!(jet || grace)) return this.crash(hit.cause);
+    }
 
     const arch = this.world.archState(p.pos);
     if (arch.passed > 0) {
       r.tunnels += arch.passed;
-      this.ui.banner(`TUNNEL! +${TUNNEL_BONUS}`, 'gold');
+      this.ui.banner(`DURCHFLUG! +${TUNNEL_BONUS}`, 'gold');
       audio.bonus();
     }
 
-    const near = p.clearance < MULTIPLIER.nearDistance || arch.inside;
-    if (near) {
+    const near = !jet && (p.clearance < MULTIPLIER.nearDistance || arch.inside);
+    if (jet) {
+      r.farTime = 0;
+    } else if (near) {
       r.nearTime += dt;
       r.farTime = 0;
       r.style += dt * STYLE_PER_SECOND * r.mult;
@@ -378,6 +555,14 @@ export class Game {
       const s = this.toScreen(coin.mesh.position);
       this.ui.popup(`+${v}`, s.x, s.y, coin.type);
       audio.coin(coin.type, r.mult);
+    }, r.active.magnet > 0 ? POWERUPS.magnet.radius : 0, dt);
+
+    this.world.collectPower(p.pos, (coin) => {
+      r.powerCoins++;
+      const s = this.toScreen(coin.mesh.position);
+      this.ui.popup('+1 ⚡', s.x, s.y, 'power');
+      this.ui.banner('⚡ POWERUP-MÜNZE!', 'power');
+      audio.powerCoin();
     });
 
     audio.setWind(clamp((p.speed - 15) / 70, 0, 1) * (p.clearance < 12 ? 1.25 : 1));
@@ -385,7 +570,9 @@ export class Game {
       distance: r.distance, coins: r.coins, score: this.score(), speed: p.speed,
       mult: r.mult, multProgress: r.mult >= MULTIPLIER.max ? 1 : r.nearTime / MULTIPLIER.stepSeconds,
       near: near ? clamp(1 - p.clearance / MULTIPLIER.nearDistance, 0.25, 1) : 0,
+      powerCoins: r.powerCoins,
     });
+    this.ui.updatePowerbar(this.powerupState());
   }
 
   updateMenu(dt) {
@@ -394,6 +581,61 @@ export class Game {
     this.menuPos.x = T.centerX(this.menuPos.z);
     this.menuPos.y = T.base(this.menuPos.z) + 50;
     this.world.update(dt, this.t, this.menuPos);
+  }
+
+  bindShowcaseDrag() {
+    for (const id of ['menu', 'garage']) {
+      const el = document.getElementById(id);
+      el.addEventListener('pointerdown', (e) => {
+        if (e.target !== el || !this.showOn || e.button !== 0) return;
+        this.showDrag = { id: e.pointerId, x: e.clientX, t: performance.now(), v: 0 };
+        this.showVel = 0;
+        el.setPointerCapture(e.pointerId);
+        el.classList.add('grabbing');
+      });
+      el.addEventListener('pointermove', (e) => {
+        const d = this.showDrag;
+        if (!d || d.id !== e.pointerId) return;
+        const now = performance.now(), turn = (e.clientX - d.x) * 0.01;
+        this.showSpin += turn;
+        d.v = d.v * 0.5 + (turn / Math.max(0.008, (now - d.t) / 1000)) * 0.5;
+        d.x = e.clientX;
+        d.t = now;
+      });
+      const end = (e) => {
+        const d = this.showDrag;
+        if (!d || d.id !== e.pointerId) return;
+        this.showVel = performance.now() - d.t > 90 ? 0 : clamp(d.v, -12, 12);
+        this.showDrag = null;
+        el.classList.remove('grabbing');
+      };
+      el.addEventListener('pointerup', end);
+      el.addEventListener('pointercancel', end);
+    }
+  }
+
+  updateShowcase(dt) {
+    const p = this.player, screen = this.ui.current;
+    const card = screen === 'menu' || screen === 'garage' ? document.querySelector(`#${screen} .card`) : null;
+    const box = card?.getBoundingClientRect(), view = this.renderer.domElement.getBoundingClientRect();
+    const room = box ? view.right - box.right : 0;
+    this.showOn = !!box && box.width > 0 && room >= 260;
+    if (!this.showOn) {
+      p.hideShowcase();
+      return;
+    }
+    if (!this.showDrag) {
+      this.showVel += ((this.calm ? 0 : SHOW_SPIN) - this.showVel) * (1 - Math.exp(-dt * 1.2));
+      this.showSpin += this.showVel * dt;
+    }
+    const px = box.right + room * 0.5, py = view.top + view.height * 0.5;
+    const dir = (this._showDir ||= new THREE.Vector3()).set(((px - view.left) / view.width) * 2 - 1, -((py - view.top) / view.height) * 2 + 1, 0.5);
+    this.camera.updateMatrixWorld();
+    dir.unproject(this.camera).sub(this.camera.position).normalize();
+    const tanV = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)), tanH = tanV * (view.width / view.height);
+    const size = p.showSize();
+    const dist = clamp(Math.max(size.height / (0.5 * 2 * tanV), size.width / (((room * 0.6) / view.width) * 2 * tanH)), 4, 60);
+    p.showcase((this._showPos ||= new THREE.Vector3()).copy(this.camera.position).addScaledVector(dir, dist), this.camera, this.showSpin, this.t);
   }
 
   snapCamera() {
@@ -450,13 +692,16 @@ export class Game {
     return { x: (p.x * 0.5 + 0.5) * window.innerWidth, y: (-p.y * 0.5 + 0.5) * window.innerHeight };
   }
 
-  spawnDebris() {
+  spawnDebris(at, rock = false) {
     const p = this.player;
     const f = p.forwardH(new THREE.Vector3());
-    const geo = new THREE.BoxGeometry(0.35, 0.35, 0.35);
-    for (let i = 0; i < 18; i++) {
-      const m = new THREE.Mesh(geo, i % 3 ? p.suitMat : p.accentMat);
-      m.position.copy(p.pos);
+    const geo = new THREE.BoxGeometry(rock ? 0.9 : 0.35, rock ? 0.9 : 0.35, rock ? 0.9 : 0.35);
+    if (!this.rockMat) this.rockMat = new THREE.MeshStandardMaterial({ color: '#8a8178', roughness: 1, flatShading: true });
+    if (!this.fireMat) this.fireMat = new THREE.MeshBasicMaterial({ color: '#ffb020' });
+    for (let i = 0; i < (rock ? 26 : 18); i++) {
+      const mat = rock ? (i % 3 ? this.rockMat : this.fireMat) : (i % 3 ? p.suitMat : p.accentMat);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.copy(at);
       const v = f.clone().multiplyScalar(p.speed * 0.3).add(new THREE.Vector3(
         (Math.random() - 0.5) * 14, Math.random() * 10, (Math.random() - 0.5) * 14));
       this.scene.add(m);
@@ -467,6 +712,9 @@ export class Game {
   updateDebris(dt) {
     if (!this.debris.length) return;
     const T = this.world.terrain;
+    if (this.debris.length > 160) {
+      for (const d of this.debris.splice(0, this.debris.length - 160)) this.scene.remove(d.m);
+    }
     for (const d of this.debris) {
       d.v.y -= 20 * dt;
       d.m.position.addScaledVector(d.v, dt);

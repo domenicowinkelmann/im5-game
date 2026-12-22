@@ -1,16 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomInt } from 'node:crypto';
-import { rollSpin, spinResult, isNearMiss } from '../../src/shared/slots.js';
-import { SLOT, RARITIES, RARITY_ORDER, ALL_SYMBOLS } from '../../src/shared/economy.js';
-import { dropPool } from '../../src/shared/items.js';
-
-const OUTCOMES = [
-  ['nothing', SLOT.nothing.weight],
-  ['pair', SLOT.pair.weight],
-  ['jackpot', SLOT.jackpot.weight],
-  ...RARITY_ORDER.map((r) => [r, RARITIES[r].weight]),
-];
+import { rollSlot, isPowerSymbol } from '../../src/shared/slots.js';
+import { SLOT, SLOT_SYMBOLS, POWERUPS, POWERUP_ORDER } from '../../src/shared/economy.js';
 
 const firstThen = (value, rest = () => 0) => {
   let used = false;
@@ -21,70 +13,47 @@ const firstThen = (value, rest = () => 0) => {
   };
 };
 
-const allEqual = (r) => r[0] === r[1] && r[1] === r[2];
-const distinctCount = (r) => new Set(r).size;
+const total = (won) => Object.values(won).reduce((a, b) => a + b, 0);
 
-test('the weight table maps to every outcome', () => {
+test('the weight table maps to every win count', () => {
   let offset = 0;
-  for (const [key, weight] of OUTCOMES) {
-    assert.equal(rollSpin(firstThen(offset)).outcome, key);
-    assert.equal(rollSpin(firstThen(offset + weight - 1)).outcome, key);
+  for (const [count, weight] of SLOT.wins) {
+    assert.equal(rollSlot(firstThen(offset)).count, count);
+    assert.equal(rollSlot(firstThen(offset + weight - 1)).count, count);
     offset += weight;
   }
 });
 
-test('reels always match the outcome', () => {
-  for (let i = 0; i < 5000; i++) {
-    const spin = rollSpin(randomInt);
-    assert.ok(spin.reels.every((s) => ALL_SYMBOLS.includes(s)));
-    if (spin.outcome === 'nothing') {
-      assert.equal(distinctCount(spin.reels), 3);
-      assert.equal(spin.amount, 0);
-    } else if (spin.outcome === 'pair') {
-      assert.equal(distinctCount(spin.reels), 2);
-      assert.ok(spin.amount >= SLOT.pair.min && spin.amount <= SLOT.pair.max);
-    } else if (spin.outcome === 'jackpot') {
-      assert.deepEqual(spin.reels, [SLOT.jackpot.symbol, SLOT.jackpot.symbol, SLOT.jackpot.symbol]);
-      assert.equal(spin.amount, SLOT.jackpot.amount);
-    } else {
-      assert.ok(allEqual(spin.reels));
-      assert.equal(spin.reels[0], RARITIES[spin.outcome].symbol);
-      assert.ok(dropPool(spin.outcome).includes(spin.item));
-    }
+test('every powerup symbol on the line is one powerup and the rest are distinct fillers', () => {
+  for (let i = 0; i < 3000; i++) {
+    const spin = rollSlot(randomInt);
+    assert.equal(spin.reels.length, 3);
+    assert.ok(spin.reels.every((s) => SLOT_SYMBOLS.includes(s)));
+    assert.equal(spin.reels.filter(isPowerSymbol).length, spin.count);
+    assert.equal(total(spin.won), spin.count);
+    assert.ok(spin.count >= 0 && spin.count <= 3);
+    for (const k of POWERUP_ORDER) assert.equal(spin.reels.filter((s) => s === POWERUPS[k].icon).length, spin.won[k]);
+    const fillers = spin.reels.filter((s) => !isPowerSymbol(s));
+    assert.equal(new Set(fillers).size, fillers.length);
   }
 });
 
-test('spinResult builds the client result and coin delta', () => {
-  assert.deepEqual(spinResult({ outcome: 'nothing', reels: ['🦅', '🍀', '🚁'], amount: 0 }, []), {
-    result: { kind: 'nothing' }, delta: 0, newItem: null,
-  });
-  const pair = spinResult({ outcome: 'pair', reels: ['💎', '💎', '🦅'], amount: 50 }, []);
-  assert.deepEqual(pair, { result: { kind: 'coins', amount: 50, combo: 'pair', nearMiss: true }, delta: 50, newItem: null });
-  const item = dropPool('rare')[0];
-  const fresh = spinResult({ outcome: 'rare', reels: ['🔥', '🔥', '🔥'], item }, []);
-  assert.deepEqual(fresh, { result: { kind: 'item', item, duplicate: false, refund: 0 }, delta: 0, newItem: item.id });
-  const dup = spinResult({ outcome: 'rare', reels: ['🔥', '🔥', '🔥'], item }, [item.id]);
-  assert.equal(dup.delta, RARITIES.rare.refund);
-  assert.equal(dup.newItem, null);
-});
-
-test('near miss only for two high symbols on the first reels', () => {
-  assert.equal(isNearMiss(['💎', '💎', '🦅']), true);
-  assert.equal(isNearMiss(['⭐', '⭐', '🍀']), true);
-  assert.equal(isNearMiss(['🦅', '🦅', '💎']), false);
-  assert.equal(isNearMiss(['💎', '🦅', '💎']), false);
-  assert.equal(isNearMiss(['💎', '💎', '💎']), false);
+test('a spin never pays more than three powerups', () => {
+  assert.equal(Math.max(...SLOT.wins.map(([count]) => count)), 3);
+  assert.equal(SLOT.cost, 1);
 });
 
 test('distribution follows the weights', () => {
-  const total = OUTCOMES.reduce((s, [, w]) => s + w, 0);
-  const n = 100_000;
-  const counts = {};
+  const n = 20000;
+  const counts = new Map();
   for (let i = 0; i < n; i++) {
-    const o = rollSpin(randomInt).outcome;
-    counts[o] = (counts[o] || 0) + 1;
+    const { count } = rollSlot(randomInt);
+    counts.set(count, (counts.get(count) ?? 0) + 1);
   }
-  for (const [k, w] of OUTCOMES) {
-    assert.ok(Math.abs((counts[k] ?? 0) / n - w / total) < 0.01, `${k}: ${counts[k] / n} vs ${w / total}`);
+  const sum = SLOT.wins.reduce((s, [, w]) => s + w, 0);
+  for (const [count, weight] of SLOT.wins) {
+    const expected = n * (weight / sum);
+    const got = counts.get(count) ?? 0;
+    assert.ok(Math.abs(got - expected) < 5 * Math.sqrt(expected) + 5, `${count}: ${got} vs ${expected}`);
   }
 });

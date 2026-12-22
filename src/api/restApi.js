@@ -103,6 +103,7 @@ export const restApi = {
   submitRun: (run) => call('POST', '/runs', run),
   claimDouble: (runId) => call('POST', `/runs/${encodeURIComponent(runId)}/double`, {}),
   spin: () => call('POST', '/spin', {}),
+  roulette: (bet) => call('POST', '/roulette', bet),
   equip: (itemId) => call('POST', '/equip', { itemId }),
   trackEvent: (name, data) => call('POST', '/events', { name, data }).catch(() => {}),
   startSession: (context) => call('POST', '/session', context).catch(() => {}),

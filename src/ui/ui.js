@@ -1,20 +1,36 @@
 import { ITEMS, getItem, itemsByCategory, CATEGORIES } from '../shared/items.js';
-import { RARITIES, RARITY_ORDER, SPIN_COST, ALL_SYMBOLS, START_COINS, ACCOUNT, SLOT, PRIVACY } from '../shared/economy.js';
+import {
+  RARITIES, RARITY_ORDER, START_COINS, ACCOUNT, SLOT, PRIVACY, POWERUPS, POWERUP_ORDER, ROULETTE,
+} from '../shared/economy.js';
 import { api } from '../api/index.js';
 import { audio } from '../game/audio.js';
+import { portrait, cachedPortrait } from '../game/portraits.js';
 import { privacyHtml } from './privacy.js';
+import { pocketColor, isPowerSymbol, MIN_CHIP, itemTier } from '../shared/slots.js';
 
 const $ = (id) => document.getElementById(id);
-const SCREENS = ['menu', 'hud', 'gameover', 'slots', 'garage', 'account'];
+const SCREENS = ['menu', 'hud', 'gameover', 'slots', 'roulette', 'garage', 'account'];
 const DEFAULT_ITEM_COUNT = ITEMS.filter((i) => i.default).length;
 const fmt = (n) => Math.floor(n).toLocaleString('de-CH');
-const randomSymbol = () => ALL_SYMBOLS[Math.floor(Math.random() * ALL_SYMBOLS.length)];
 const rand = (a, b) => a + Math.random() * (b - a);
 const isTyping = (el) => el instanceof HTMLElement && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
-const SPIN_MS = { base: 1100, step: 480, tension: 1800, perSymbol: 55 };
-const BULBS = 22;
+const SPIN_MS = { base: 1100, step: 480, tension: 1800 };
 const LOSE_LINES = ['Leider nichts.', 'Niete – nochmal?', 'Knapp daneben ist auch vorbei.', 'Diesmal nicht.'];
-const CONFETTI = { common: 16, rare: 26, epic: 40, legendary: 70 };
+const CHIP_COLORS = { 10: '#3fa7ff', 25: '#16a35a', 50: '#ff7a1a', 100: '#1d2633', 250: '#b46cff', 500: '#d6262f' };
+const COLOR_NAMES = { red: 'Rot', black: 'Schwarz', green: 'Grün' };
+const BET_ORDER = ['dozen1', 'dozen2', 'dozen3', 'low', 'even', 'red', 'black', 'odd', 'high'];
+const FIGURE_STAKE = ROULETTE.itemTiers.filter((t) => t.weights.mythic).reduce((m, t) => Math.min(m, t.min), Infinity);
+const betKey = (bet, at = null) => `${bet}:${at}`;
+const NUMBER_ROWS = [3, 2, 1].map((row) => Array.from({ length: 12 }, (_, c) => c * 3 + row));
+const PARTY_MS = 7500;
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const DUDE_SVG = '<svg viewBox="0 0 64 40" width="64" height="40" aria-hidden="true">' +
+  '<path d="M6 20 L32 5 L56 18 L32 27 Z" fill="#ff7a1a" stroke="#1d2633" stroke-width="2" stroke-linejoin="round"/>' +
+  '<rect x="24" y="16" width="24" height="7" rx="3.5" fill="#1d2633"/>' +
+  '<circle cx="52" cy="19" r="6.5" fill="#f4f4f4" stroke="#1d2633" stroke-width="2"/>' +
+  '<rect x="48.5" y="16.2" width="10" height="3.8" rx="1.6" fill="#13202e"/>' +
+  '<path d="M44 26 q4 4 9 0" stroke="#1d2633" stroke-width="2" fill="none" stroke-linecap="round"/></svg>';
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]';
 const AD_TEXT = {
   rewarded: { title: 'Werbung läuft …', note: 'Platzhalter – hier kommt später das Rewarded Ad' },
@@ -29,9 +45,28 @@ const NUDGE_TEXT = {
 const nudgeText = (reason) => `${NUDGE_TEXT[reason] ?? NUDGE_TEXT.progress} Als Gast wird dein Spielstand mit Münzen und Items ` +
   `nach ${ACCOUNT.guestRetentionHours} Stunden ohne Spiel gelöscht. Registriere dich, um ihn zu sichern.`;
 
+const SUIT_BG = {
+  chevron: (i) => `repeating-linear-gradient(135deg, ${i.color} 0 8px, ${i.accent} 8px 12px)`,
+  ice: (i) => `linear-gradient(160deg, #e6f6ff, ${i.color} 60%, #3d8fc4)`,
+  camo: (i) => `radial-gradient(circle at 30% 35%, ${i.accent} 0 18%, transparent 19%), radial-gradient(circle at 70% 65%, #2c5a35 0 20%, transparent 21%), radial-gradient(circle at 62% 24%, #8a9a5b 0 13%, transparent 14%), ${i.color}`,
+  stars: (i) => `radial-gradient(circle at 30% 40%, #fff 0 1.5px, transparent 2px), radial-gradient(circle at 66% 30%, #fff 0 1px, transparent 1.5px), radial-gradient(circle at 55% 70%, ${i.accent} 0 1.5px, transparent 2px), radial-gradient(circle at 74% 56%, #fff6d0 0 5px, transparent 6px), linear-gradient(180deg, #3a4380, ${i.color}, #121638)`,
+  feathers: (i) => `repeating-radial-gradient(circle at 50% 0, ${i.color} 0 6px, #ffb3d1 6px 8px)`,
+  swiss: (i) => `linear-gradient(#fff, #fff) center / 46% 14% no-repeat, linear-gradient(#fff, #fff) center / 14% 46% no-repeat, ${i.color}`,
+  tiger: (i) => `repeating-linear-gradient(100deg, ${i.color} 0 7px, ${i.accent} 7px 10px, ${i.color} 10px 16px)`,
+  carbon: (i) => `radial-gradient(circle, transparent 0 52%, ${i.color} 53%), repeating-conic-gradient(#2b3138 0 25%, #3c444d 0 50%) 0 0 / 8px 8px`,
+  circuit: (i) => `linear-gradient(90deg, transparent 44%, ${i.color} 44% 52%, transparent 52%), linear-gradient(0deg, transparent 58%, ${i.color} 58% 65%, transparent 65%), #0c120a`,
+  lava: () => 'radial-gradient(circle at 35% 40%, #ffd04d 0 6%, #ff7a1a 7% 14%, transparent 16%), radial-gradient(circle at 70% 65%, #ff7a1a 0 8%, transparent 10%), linear-gradient(135deg, #2a1712, #140b09)',
+  eagle: (i) => `repeating-radial-gradient(circle at 50% 120%, #fff0b0 0 4px, ${i.color} 4px 8px, #b8800f 8px 10px)`,
+  aurora: (i) => `linear-gradient(180deg, transparent 18%, ${i.color} 45%, rgba(110, 90, 255, 0.85) 66%, transparent 86%), ${i.accent}`,
+};
+
 export function swatch(item, big = false) {
   let bg;
-  if (item.category === 'suit') bg = `linear-gradient(135deg, ${item.color} 0 62%, ${item.accent || '#1d2633'} 62% 100%)`;
+  if (item.category === 'character') {
+    const cls = ['swatch', 'character', item.rarity, big ? 'big' : ''].join(' ');
+    return `<span class="${cls}" style="--sw:${item.color};background:radial-gradient(circle at 35% 30%, rgba(255,255,255,0.45), transparent 55%), ${item.color}"><i>${item.icon}</i></span>`;
+  }
+  if (item.category === 'suit') bg = (SUIT_BG[item.pattern] ?? SUIT_BG.chevron)(item);
   else if (item.rainbow) bg = 'linear-gradient(90deg,#ff4d6d,#ffb020,#ffe14d,#4dff88,#4dc3ff,#9b5cff)';
   else bg = `linear-gradient(90deg, ${item.color}, ${item.color2 || item.color})`;
   const cls = ['swatch', item.category, big ? 'big' : '', item.metal ? 'metal' : '', item.glow ? 'glow' : ''].join(' ');
@@ -53,12 +88,13 @@ export class UI {
     this.consentBusy = false;
     this.deleteBusy = false;
     this.nudgeDone = null;
+    document.getElementById('ui').addEventListener('touchstart', () => {}, { passive: true });
     this.el = {
       vignette: $('vignette'), flash: $('flash'), popups: $('popups'), banner: $('banner'),
       dist: $('hud-dist'), coins: $('hud-coins'), score: $('hud-score'), speed: $('hud-speed'),
       mult: $('hud-mult'), multValue: $('hud-mult-value'), multFill: $('hud-mult-fill'), hint: $('hud-hint'),
     };
-    $('spin-cost').textContent = SPIN_COST;
+    $('spin-cost').textContent = `${SLOT.cost} ⚡`;
     $('account-guest-note').textContent =
       `Als Gast wird dein Spielstand nach ${ACCOUNT.guestRetentionHours} Stunden ohne Spiel gelöscht. Registriere dich, um ihn zu sichern.`;
     const age = PRIVACY.personalMinAge;
@@ -66,9 +102,17 @@ export class UI {
     $('consent-personal-desc').textContent =
       `Werbepausen und Hinweise passend zu deinem Spielverhalten. Nur mit Statistik und ab ${age} Jahren.`;
     $('privacy-text').innerHTML = privacyHtml();
-    this.reelsMoving = false;
-    this.reelState = [0, 1, 2].map(() => [randomSymbol(), randomSymbol(), randomSymbol()]);
-    this.buildMachine();
+    this.slotMachine = null;
+    this.renderInventory();
+    this.buildPowerbar();
+    this.rouletteSpinning = false;
+    this.wheel = null;
+    this.rBets = new Map();
+    this.rSteps = [];
+    this.rChip = ROULETTE.chips[0];
+    this.rHistory = [];
+    this.buildTable();
+    this.logoTaps = [];
   }
 
   bind(game) {
@@ -78,21 +122,25 @@ export class UI {
     $('btn-menu').onclick = () => game.leaveGameOver('menu');
     $('btn-slots').onclick = () => this.openSlots();
     $('btn-go-slots').onclick = () => game.leaveGameOver('slots');
+    $('btn-go-roulette').onclick = () => game.leaveGameOver('roulette');
     $('btn-garage').onclick = () => this.openGarage();
+    $('btn-roulette').onclick = () => this.openRoulette();
+    $('btn-roulette-spin').onclick = () => this.spinRoulette();
+    $('logo').onclick = () => this.logoTap();
+    $('powerbar').addEventListener('click', (e) => {
+      const b = e.target.closest('.pu');
+      if (b) game.activatePowerup(b.dataset.kind);
+    });
     $('btn-spin').onclick = () => this.spin();
-    $('lever').onclick = () => this.spin();
     window.addEventListener('keydown', (e) => {
-      if (this.current !== 'slots' || e.code !== 'Space' || e.repeat || this.blocked || isTyping(e.target)) return;
-      e.preventDefault();
-      this.spin();
+      if (e.code !== 'Space' || e.repeat || this.blocked || isTyping(e.target)) return;
+      if (this.current === 'slots') { e.preventDefault(); this.spin(); }
+      if (this.current === 'roulette') { e.preventDefault(); this.spinRoulette(); }
     });
     document.addEventListener('keydown', (e) => this.modalKey(e));
     document.addEventListener('focusin', (e) => {
       const top = this.modals.at(-1);
       if (top && !top.element.contains(e.target)) this.focusModal(top.element);
-    });
-    window.addEventListener('resize', () => {
-      if (this.current === 'slots' && !this.reelsMoving) this.layoutReels();
     });
     $('btn-double').onclick = () => { $('btn-double').disabled = true; game.doubleCoins(); };
     $('btn-account').onclick = () => this.openAccount();
@@ -131,6 +179,8 @@ export class UI {
 
   showScreen(name) {
     for (const s of SCREENS) $(s).classList.toggle('hidden', s !== name);
+    if (name !== 'roulette') this.wheel?.stop();
+    if (name !== 'slots') this.slotMachine?.stop();
     this.current = name;
     if (name !== 'hud') {
       this.setVignette(0);
@@ -140,7 +190,7 @@ export class UI {
 
   setConnection(state, message = '') {
     const ready = state === 'ok';
-    for (const id of ['btn-play', 'btn-slots', 'btn-garage', 'btn-account']) $(id).disabled = !ready;
+    for (const id of ['btn-play', 'btn-slots', 'btn-roulette', 'btn-garage', 'btn-account']) $(id).disabled = !ready;
     $('menu-error').textContent = state === 'error' ? message : '';
     $('menu-error').classList.toggle('hidden', state !== 'error');
     $('btn-reconnect').classList.toggle('hidden', state !== 'error');
@@ -151,10 +201,52 @@ export class UI {
     $('menu-user').textContent = p.username || 'Gast';
     $('menu-coins').textContent = fmt(p.coins);
     $('menu-best').textContent = fmt(p.highscore);
-    $('slot-badge').classList.toggle('hidden', p.coins < SPIN_COST);
+    $('menu-power').textContent = fmt(p.powerCoins ?? 0);
+    $('slot-badge').classList.toggle('hidden', (p.powerCoins ?? 0) < SLOT.cost);
+    $('roulette-badge').classList.toggle('hidden', p.coins < MIN_CHIP);
     if (!this.spinning) {
-      $('slot-coins').textContent = fmt(p.coins);
+      $('slot-coins').textContent = fmt(p.powerCoins ?? 0);
       this.setSlotControls(true);
+      this.renderInventory();
+    }
+    if (!this.rouletteSpinning) {
+      $('roulette-coins').textContent = fmt(p.coins);
+      this.syncTable();
+    }
+    this.syncBackHints();
+  }
+
+  syncBackHints() {
+    const p = this.profile;
+    if (!p) return;
+    const slotsBack = document.querySelector('#slots .icon-back');
+    const rouletteBack = document.querySelector('#roulette .icon-back');
+    slotsBack.classList.toggle('nudge', !this.spinning && (p.powerCoins ?? 0) < SLOT.cost);
+    rouletteBack.classList.toggle('nudge', !this.rouletteSpinning && p.coins < MIN_CHIP);
+  }
+
+  buildPowerbar() {
+    $('powerbar').replaceChildren(...POWERUP_ORDER.map((kind, i) => {
+      const pu = POWERUPS[kind];
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pu';
+      b.dataset.kind = kind;
+      b.style.setProperty('--pc', pu.color);
+      b.setAttribute('aria-label', `${pu.label} aktivieren (Taste ${i + 1})`);
+      b.innerHTML = `<span>${pu.icon}</span><span class="pu-count">0</span><span class="pu-key">${i + 1}</span>`;
+      return b;
+    }));
+  }
+
+  updatePowerbar(state) {
+    for (const s of state) {
+      const b = $('powerbar').querySelector(`[data-kind="${s.kind}"]`);
+      b.querySelector('.pu-count').textContent = s.count;
+      b.classList.toggle('on', s.active > 0);
+      b.classList.toggle('ready', s.active === 0 && s.count > 0);
+      b.style.setProperty('--p', s.active.toFixed(3));
+      b.disabled = s.active === 0 && s.count <= 0;
     }
   }
 
@@ -171,6 +263,11 @@ export class UI {
     this.el.score.textContent = fmt(h.score);
     this.el.speed.textContent = Math.round(h.speed * 3.6);
     this.el.multValue.textContent = 'x' + h.mult;
+    if (h.powerCoins !== this.lastPower) {
+      this.lastPower = h.powerCoins;
+      $('hud-power').textContent = h.powerCoins;
+      $('hud-power-wrap').classList.toggle('hidden', !h.powerCoins);
+    }
     this.el.multFill.style.transform = `scaleX(${Math.min(1, h.multProgress)})`;
     this.el.mult.dataset.level = h.mult;
     if (h.mult !== this.lastMult) {
@@ -218,14 +315,23 @@ export class UI {
     dbl.classList.toggle('hidden', !res || run.coins <= 0);
     dbl.disabled = false;
     dbl.innerHTML = `▶ +${fmt(run.coins)} Münzen extra <small>Werbung</small>`;
-    $('btn-go-slots').classList.toggle('pulse', (res?.profile?.coins ?? 0) >= SPIN_COST);
+    const p = res?.profile ?? this.profile;
+    const coins = p?.coins ?? 0, power = p?.powerCoins ?? 0;
+    $('btn-go-roulette').classList.toggle('hidden', coins < MIN_CHIP);
+    $('btn-go-slots').classList.toggle('hidden', power < SLOT.cost);
+    const goPower = $('go-power');
+    goPower.classList.toggle('hidden', !run.powerCoins);
+    goPower.innerHTML = run.powerCoins ? `<span class="power-icon">⚡</span>+${run.powerCoins} Powerup-${run.powerCoins === 1 ? 'Münze' : 'Münzen'}` : '';
+    $('go-hint').textContent = run.powerCoins > 0 ? `🎰 ${power} ⚡ – dreh am Automaten für Powerups!`
+      : coins >= MIN_CHIP ? '🎡 Setz deine Münzen am Roulette – Volltreffer bringt Skins!'
+        : `🎡 Noch ${fmt(MIN_CHIP - coins)} Münzen bis zum ersten Chip!`;
     this.showScreen('gameover');
   }
 
   markDoubled() {
     const dbl = $('btn-double');
     dbl.disabled = true;
-    dbl.innerHTML = 'Verdoppelt ✓';
+    dbl.textContent = 'Verdoppelt ✓';
     const c = $('go-coins');
     c.textContent = '+' + fmt(parseInt(c.textContent.replace(/\D/g, ''), 10) * 2);
   }
@@ -415,118 +521,39 @@ export class UI {
     $('slot-result').replaceChildren(d);
   }
 
-  buildMachine() {
-    const bulbs = $('bulbs');
-    for (let i = 0; i < BULBS; i++) {
-      const t = (i / BULBS) * 4, side = Math.floor(t), f = (t % 1) * 100;
-      const [x, y] = [[f, 0], [100, f], [100 - f, 100], [0, 100 - f]][side];
-      const b = document.createElement('span');
-      b.className = 'bulb';
-      b.style.cssText = `left:${x}%;top:${y}%;--i:${i}`;
-      bulbs.append(b);
-    }
-    const legend = [...RARITY_ORDER].reverse().map((r) => {
-      const { symbol, label, color } = RARITIES[r];
-      return `<span><b style="color:${color}">${symbol.repeat(3)}</b> ${label}</span>`;
-    });
-    legend.push(`<span><b>${SLOT.jackpot.symbol.repeat(3)}</b> Jackpot ${SLOT.jackpot.amount}</span>`);
-    legend.push(`<span><b>2 Gleiche</b> ${SLOT.pair.min}–${SLOT.pair.max}</span>`);
-    $('paytable').innerHTML = legend.join('');
-  }
-
-  renderStrip(strip, symbols) {
-    strip.replaceChildren(...symbols.map((s) => {
-      const d = document.createElement('div');
-      d.className = 'sym';
-      d.textContent = s;
-      return d;
-    }));
-  }
-
-  stripOffset(reel, strip, index) {
-    const symH = strip.firstElementChild.offsetHeight;
-    return (reel.clientHeight - symH) / 2 - index * symH;
-  }
-
-  layoutReels() {
-    document.querySelectorAll('.reel').forEach((reel, i) => {
-      const strip = reel.querySelector('.strip');
-      this.renderStrip(strip, this.reelState[i]);
-      strip.style.transition = 'none';
-      strip.style.transform = `translateY(${this.stripOffset(reel, strip, 1)}px)`;
-    });
-  }
-
   setSlotControls(enabled) {
-    const off = !enabled || !this.profile || this.profile.coins < SPIN_COST;
-    $('btn-spin').disabled = off;
-    $('lever').disabled = off;
+    const off = !enabled || !this.profile || (this.profile.powerCoins ?? 0) < SLOT.cost;
+    $('btn-spin').disabled = off || !this.slotMachine;
   }
 
-  resetMachineEffects() {
-    $('machine').classList.remove('jackpot', 'win', 'lose', 'tense', 'spinning');
-    document.querySelectorAll('.reel').forEach((r) => r.classList.remove('hit', 'stop', 'tense'));
-    $('lever').classList.remove('pulled');
-    $('slot-flash').className = 'slot-flash';
-  }
-
-  openSlots() {
+  async openSlots() {
     this.showScreen('slots');
-    if (!this.spinning) {
-      $('slot-result').innerHTML = '';
-      this.resetMachineEffects();
+    if (!this.spinning) $('slot-result').replaceChildren();
+    if (!this.slotMachine) {
+      const { SlotMachine } = await import('../game/slotMachine.js');
+      this.slotMachine = new SlotMachine($('slot-canvas'));
+      this.slotMachine.onPull = () => this.spin();
     }
-    if (!this.reelsMoving) this.layoutReels();
     this.setProfile(this.profile);
-  }
-
-  spinReel(reel, i, final, duration, tease) {
-    const strip = reel.querySelector('.strip');
-    const symbols = [...this.reelState[i]];
-    const count = Math.max(8, Math.round(duration / SPIN_MS.perSymbol));
-    for (let k = 0; k < count; k++) symbols.push(randomSymbol());
-    const landing = [randomSymbol(), final, tease ?? randomSymbol()];
-    symbols.push(...landing);
-    this.renderStrip(strip, symbols);
-    strip.style.transition = 'none';
-    strip.style.transform = `translateY(${this.stripOffset(reel, strip, 1)}px)`;
-    void strip.offsetHeight;
-    strip.classList.add('blur');
-    strip.style.transition = `transform ${duration}ms cubic-bezier(.15,.7,.25,1.05)`;
-    strip.style.transform = `translateY(${this.stripOffset(reel, strip, symbols.length - 2)}px)`;
-    setTimeout(() => strip.classList.remove('blur'), Math.max(0, duration - 300));
-    return new Promise((resolve) => setTimeout(() => {
-      this.reelState[i] = landing;
-      this.renderStrip(strip, landing);
-      strip.style.transition = 'none';
-      strip.style.transform = `translateY(${this.stripOffset(reel, strip, 1)}px)`;
-      reel.classList.remove('stop'); void reel.offsetWidth; reel.classList.add('stop');
-      audio.reelStop(i);
-      resolve();
-    }, duration));
-  }
-
-  pullLever() {
-    const lever = $('lever');
-    lever.classList.remove('pulled'); void lever.offsetWidth; lever.classList.add('pulled');
-    audio.lever();
+    if (this.current === 'slots') this.slotMachine.start();
   }
 
   async spin() {
-    if (this.spinning || this.current !== 'slots') return;
-    if (!this.profile || this.profile.coins < SPIN_COST) {
-      this.slotMessage('Zu wenig Münzen – flieg eine Runde!');
+    if (this.spinning || this.current !== 'slots' || !this.slotMachine) return;
+    if (!this.profile || (this.profile.powerCoins ?? 0) < SLOT.cost) {
+      this.slotMessage('Zu wenig Powerup-Münzen – flieg eine Runde!');
       return;
     }
     audio.ensure();
     this.spinning = true;
+    this.syncBackHints();
     this.setSlotControls(false);
-    $('slot-result').innerHTML = '';
-    const machine = $('machine');
-    const reelEls = [...document.querySelectorAll('.reel')];
-    this.resetMachineEffects();
-    this.pullLever();
-    const startCoins = this.profile.coins;
+    $('slot-result').replaceChildren();
+    const machine = this.slotMachine;
+    machine.setMode('idle');
+    machine.pull();
+    audio.lever();
+    const startPower = this.profile.powerCoins ?? 0;
     let res;
     try {
       res = await api.spin();
@@ -537,35 +564,30 @@ export class UI {
       return;
     }
     this.game.applyProfile(res.profile);
-    machine.classList.add('spinning');
-    $('slot-coins').textContent = fmt(startCoins - SPIN_COST);
+    machine.setMode('spinning');
+    $('slot-coins').textContent = fmt(startPower - SLOT.cost);
     const { reels } = res;
-    const tense = reels[0] === reels[1];
+    const tense = isPowerSymbol(reels[0]) && isPowerSymbol(reels[1]);
     const durations = [0, 1, 2].map((i) => SPIN_MS.base + i * SPIN_MS.step + (i === 2 && tense ? SPIN_MS.tension : 0));
-    const tease = tense && reels[2] !== reels[0] ? reels[0] : null;
+    const tease = tense && !isPowerSymbol(reels[2]) ? reels[0] : null;
     let ticker = setInterval(() => audio.tick(), 90);
-    this.reelsMoving = true;
-    const done = reelEls.map((el, i) => this.spinReel(el, i, reels[i], durations[i], i === 2 ? tease : null));
+    const done = machine.spinReels(reels, durations, tease);
+    done.forEach((p, i) => p.then(() => audio.reelStop(i)));
     if (tense) {
       done[1].then(() => {
-        machine.classList.add('tense');
-        reelEls[2].classList.add('tense');
+        if (!machine.running) return;
+        machine.tense(2);
         audio.tension((durations[2] - durations[1]) / 1000);
         clearInterval(ticker);
         ticker = setInterval(() => audio.heartbeat(), 300);
       });
     }
     await Promise.all(done);
-    this.reelsMoving = false;
     clearInterval(ticker);
-    if (this.current === 'slots') this.layoutReels();
-    machine.classList.remove('spinning', 'tense');
-    reelEls[2].classList.remove('tense');
-    await this.showSlotResult(res, startCoins - SPIN_COST, reelEls);
-    const signup = res.result.kind === 'item' && !res.result.duplicate && await this.game.slotNudge();
+    machine.setMode('idle');
+    this.showSlotResult(res);
     this.spinning = false;
     this.setProfile(this.profile);
-    if (signup) this.openAccount('signup');
   }
 
   flashBanner(text, cls = '', color = '') {
@@ -577,9 +599,8 @@ export class UI {
     el.classList.add('show');
   }
 
-  rain(count, color = null) {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const box = $('coin-rain');
+  rain(count, color = null, box = $('coin-rain')) {
+    if (reducedMotion()) return;
     for (let i = 0; i < count; i++) {
       const d = document.createElement('span');
       d.className = color ? 'drop confetti' : 'drop coin-icon';
@@ -594,8 +615,7 @@ export class UI {
     }
   }
 
-  countCoins(from, to, ms = 800) {
-    const el = $('slot-coins');
+  countCoins(el, from, to, ms = 800) {
     if (from === to) {
       el.textContent = fmt(to);
       return Promise.resolve();
@@ -615,62 +635,442 @@ export class UI {
     });
   }
 
-  async showSlotResult(res, fromCoins, reelEls) {
-    const r = res.result;
+  showSlotResult(res) {
     const box = $('slot-result');
-    const machine = $('machine');
-    const { reels } = res;
-    if (r.kind === 'nothing') {
-      machine.classList.add('lose');
+    const machine = this.slotMachine;
+    const { reels, won, count } = res;
+    if (!count) {
+      machine.setMode('lose');
       this.slotMessage(LOSE_LINES[Math.floor(Math.random() * LOSE_LINES.length)]);
       box.firstElementChild.classList.add('prize-lose');
       audio.lose();
-    } else if (r.kind === 'coins') {
-      const jackpot = r.combo === 'jackpot';
-      reelEls.forEach((el, i) => {
-        if (jackpot || reels.filter((s) => s === reels[i]).length > 1) el.classList.add('hit');
-      });
-      machine.classList.add(jackpot ? 'jackpot' : 'win');
-      this.flashBanner(jackpot ? 'JACKPOT!' : 'PAAR!', jackpot ? 'gold' : '');
-      box.innerHTML = `<div class="prize prize-coins${jackpot ? ' prize-jackpot' : ''}"><span class="coin-icon"></span>+${fmt(r.amount)} Münzen</div>` +
-        (r.nearMiss ? '<div class="near">So knapp am Hauptgewinn! 😬</div>' : '');
-      this.rain(jackpot ? 50 : 12);
-      if (jackpot) audio.jackpot();
-      else audio.win('coins');
-    } else {
-      const it = r.item, rar = RARITIES[it.rarity];
-      reelEls.forEach((el) => el.classList.add('hit'));
-      box.innerHTML = `
-        <div class="prize prize-item" style="--rc:${rar.color}">
-          ${swatch(it, true)}
-          <div class="prize-text">
-            <small style="color:${rar.color}">${rar.label} · ${CATEGORIES[it.category]}</small>
-            <b>${it.name}</b>
-            <span class="muted">${r.duplicate ? `Doppelt → +${r.refund} Münzen` : 'NEU in deiner Garage!'}</span>
-          </div>
-          ${r.duplicate ? '' : '<button class="btn btn-small" id="btn-equip-new">Anziehen</button>'}
-        </div>`;
-      if (!r.duplicate) {
-        $('btn-equip-new').onclick = async (e) => {
-          const btn = e.currentTarget;
-          btn.disabled = true;
-          if (await this.equip(it.id)) btn.textContent = 'Aktiv ✓';
-          else btn.disabled = false;
-        };
-      }
-      const big = it.rarity === 'epic' || it.rarity === 'legendary';
-      machine.classList.add(big ? 'jackpot' : 'win');
-      this.flashBanner(`${rar.label.toUpperCase()}!`, 'rare', rar.color);
-      this.rain(CONFETTI[it.rarity], rar.color);
-      if (it.rarity === 'legendary') this.rain(30);
-      audio.win(it.rarity);
+      return;
     }
-    await this.countCoins(fromCoins, res.profile.coins);
+    const kinds = POWERUP_ORDER.filter((k) => won[k] > 0);
+    machine.hit(reels.map(isPowerSymbol));
+    machine.setMode(count === 3 ? 'jackpot' : 'win');
+    const icons = kinds.map((k) => `${POWERUPS[k].icon}×${won[k]}`).join('  ');
+    const pill = document.createElement('div');
+    pill.className = 'prize';
+    const strong = document.createElement('span');
+    strong.className = 'prize-coins';
+    strong.textContent = `+${count} ${count === 1 ? 'Powerup' : 'Powerups'}  ${icons}`;
+    pill.append(strong);
+    box.replaceChildren(pill);
+    for (const k of kinds) {
+      const chip = $('paytable').querySelector(`[data-kind="${k}"]`);
+      chip?.classList.remove('bump'); void chip?.offsetWidth; chip?.classList.add('bump');
+    }
+    const color = POWERUPS[kinds[0]].color;
+    this.flashBanner(count === 3 ? 'MAXIMUM!' : count === 2 ? 'DOPPELT!' : 'TREFFER!', count === 3 ? 'gold' : 'rare', color);
+    if (count === 3) {
+      machine.shake(0.06);
+      this.rain(40, color);
+      audio.jackpot();
+      this.party('MAXIMUM!', $('machine'));
+    } else if (count === 2) {
+      this.rain(26, color);
+      audio.bigWin();
+      this.shakeCard('#slots');
+    } else {
+      this.rain(14, color);
+      audio.win('rare');
+    }
+  }
+
+  itemCard(it, duplicate, refund) {
+    const rar = RARITIES[it.rarity];
+    const card = document.createElement('div');
+    card.className = 'prize prize-item';
+    card.style.setProperty('--rc', rar.color);
+    const figure = it.category === 'character';
+    const url = figure && cachedPortrait(it, true);
+    const look = !figure ? swatch(it, true)
+      : `<span class="portrait big ${it.rarity}">${url ? `<img src="${url}" alt="">` : swatch(it, true)}</span>`;
+    card.innerHTML = `${look}<div class="prize-text"><small></small><b></b><span class="muted"></span></div>`;
+    if (figure && !url) {
+      portrait(it, true).then((src) => {
+        const img = document.createElement('img');
+        img.src = src;
+        img.alt = '';
+        card.querySelector('.portrait')?.replaceChildren(img);
+      }, () => {});
+    }
+    card.querySelector('small').textContent = `${rar.label} · ${CATEGORIES[it.category]}`;
+    card.querySelector('b').textContent = it.name;
+    card.querySelector('.muted').textContent = duplicate ? `Doppelt → +${fmt(refund)} Münzen` : 'NEU in deiner Garage!';
+    if (!duplicate) {
+      const btn = document.createElement('button');
+      btn.className = 'btn btn-small';
+      btn.type = 'button';
+      btn.textContent = 'Anziehen';
+      btn.onclick = async () => {
+        btn.disabled = true;
+        if (await this.equip(it.id)) btn.textContent = 'Aktiv ✓';
+        else btn.disabled = false;
+      };
+      card.append(btn);
+    }
+    return card;
+  }
+
+  shakeCard(screen) {
+    if (reducedMotion()) return;
+    const card = document.querySelector(`${screen} .card`);
+    card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
+  }
+
+  party(text, anchor, figure = null) {
+    const party = $('party');
+    $('party-text').textContent = text;
+    const fig = $('party-figure');
+    fig.replaceChildren();
+    fig.classList.toggle('hidden', !figure);
+    if (figure) {
+      portrait(figure, true).then((src) => {
+        const img = document.createElement('img');
+        img.src = src;
+        img.alt = '';
+        fig.replaceChildren(img);
+      }, () => fig.classList.add('hidden'));
+    }
+    party.classList.remove('hidden');
+    audio.megaMusic(PARTY_MS / 1000);
+    const screen = anchor.closest('.screen');
+    const rainBox = screen.querySelector('.coin-rain');
+    this.shakeCard(`#${screen.id}`);
+    clearInterval(this._partyRain);
+    clearTimeout(this._partyEnd);
+    let bursts = 0;
+    this._partyRain = setInterval(() => {
+      this.rain(14, bursts % 2 ? '#ff4d6d' : null, rainBox);
+      if (++bursts >= Math.floor(PARTY_MS / 700)) clearInterval(this._partyRain);
+    }, 700);
+    if (!reducedMotion()) this.flyDude(anchor);
+    this._partyEnd = setTimeout(() => party.classList.add('hidden'), PARTY_MS);
+  }
+
+  flyDude(anchor) {
+    const card = anchor.closest('.card');
+    card.querySelectorAll('.dude').forEach((d) => d.remove());
+    const dude = document.createElement('div');
+    dude.className = 'dude';
+    dude.title = 'Yeah!';
+    dude.innerHTML = DUDE_SVG;
+    dude.onclick = (e) => {
+      e.stopPropagation();
+      audio.partyHorn();
+      this.rain(24, '#ffe27a', anchor.closest('.screen').querySelector('.coin-rain'));
+      this.spark(card, dude.offsetLeft + 32, dude.offsetTop, '😎');
+    };
+    card.append(dude);
+    const t0 = performance.now();
+    let lastSpark = 0;
+    const step = (now) => {
+      const t = now - t0;
+      if (t > PARTY_MS || !dude.isConnected) { dude.remove(); return; }
+      const box = anchor.getBoundingClientRect(), cb = card.getBoundingClientRect();
+      const cx = box.left - cb.left + box.width / 2, cy = box.top - cb.top + box.height / 2;
+      const rx = box.width / 2 + 30, ry = box.height / 2 + 34;
+      const a = (t / 2300) * Math.PI * 2;
+      const x = Math.min(cb.width - 30, Math.max(30, cx + Math.cos(a) * rx + Math.sin(a * 3) * 8));
+      const y = cy + Math.sin(a) * ry + Math.cos(a * 2) * 10;
+      const ang = Math.atan2(Math.cos(a) * ry, -Math.sin(a) * rx) * 180 / Math.PI;
+      const flip = Math.abs(ang) > 90 ? -1 : 1;
+      dude.style.transform = `translate(${x - 32}px, ${y - 20}px) rotate(${ang}deg) scaleY(${flip})`;
+      if (now - lastSpark > 90) {
+        lastSpark = now;
+        this.spark(card, x, y, Math.random() < 0.5 ? '✨' : '⭐');
+      }
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
+  spark(parent, x, y, text) {
+    const s = document.createElement('span');
+    s.className = 'spark';
+    s.textContent = text;
+    s.style.left = `${x}px`;
+    s.style.top = `${y}px`;
+    s.addEventListener('animationend', () => s.remove());
+    parent.append(s);
+  }
+
+  logoTap() {
+    const now = performance.now();
+    this.logoTaps = [...this.logoTaps.filter((t) => now - t < 2500), now];
+    if (this.logoTaps.length < 7) return;
+    this.logoTaps = [];
+    const logo = $('logo');
+    logo.classList.remove('spin'); void logo.offsetWidth; logo.classList.add('spin');
+    audio.ensure();
+    audio.jackpot();
+    this.rain(40, null, $('menu-rain'));
+    this.rain(30, '#c45cff', $('menu-rain'));
+  }
+
+  renderInventory() {
+    const p = this.profile;
+    const chips = POWERUP_ORDER.map((k) => {
+      const c = document.createElement('span');
+      c.className = 'pu-chip';
+      c.dataset.kind = k;
+      c.textContent = `${POWERUPS[k].icon} ${POWERUPS[k].label} ×${p?.powerups?.[k] ?? 0}`;
+      return c;
+    });
+    const note = document.createElement('span');
+    note.className = 'pay-note';
+    note.textContent = 'Jedes Powerup-Symbol auf der Linie = 1 Powerup, max. 3 pro Dreh';
+    $('paytable').replaceChildren(...chips, note);
+  }
+
+  tableSpot(el, bet, at = null) {
+    el.type = 'button';
+    el.dataset.key = betKey(bet, at);
+    const tok = document.createElement('span');
+    tok.className = 'r-tok hidden';
+    el.append(tok);
+    el.onclick = () => this.placeChip(bet, at);
+    el.oncontextmenu = (e) => { e.preventDefault(); this.removeSpot(betKey(bet, at)); };
+    return el;
+  }
+
+  buildTable() {
+    const num = (n) => {
+      const b = document.createElement('button');
+      b.className = `r-num c-${pocketColor(n)}${n === 0 ? ' zero' : ''}`;
+      b.textContent = n;
+      b.setAttribute('aria-label', `Zahl ${n}`);
+      return this.tableSpot(b, 'number', n);
+    };
+    $('r-numbers').replaceChildren(num(0), ...NUMBER_ROWS.flat().map(num));
+    $('r-bets').replaceChildren(...BET_ORDER.map((bet) => {
+      const b = document.createElement('button');
+      b.className = `r-bet${bet === 'red' ? ' c-red' : bet === 'black' ? ' c-black' : ''}${bet.startsWith('dozen') ? ' wide' : ''}`;
+      b.textContent = ROULETTE.bets[bet].label;
+      const odds = document.createElement('small');
+      odds.textContent = `×${String(ROULETTE.bets[bet].payout).replace('.', ',')}`;
+      b.append(odds);
+      return this.tableSpot(b, bet);
+    }));
+    $('r-chips').replaceChildren(...ROULETTE.chips.map((chip) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'r-chip';
+      b.dataset.chip = chip;
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-label', `Chip ${chip} Münzen`);
+      b.style.setProperty('--chip', CHIP_COLORS[chip] ?? '#ff7a1a');
+      b.textContent = chip;
+      b.onclick = () => { this.rChip = chip; audio.tick(); this.syncTable(); };
+      return b;
+    }));
+    $('btn-r-undo').onclick = () => this.undoChip();
+    $('btn-r-clear').onclick = () => this.clearTable();
+  }
+
+  tableTotal() {
+    let sum = 0;
+    for (const b of this.rBets.values()) sum += b.stake;
+    return sum;
+  }
+
+  placeChip(bet, at) {
+    if (this.rouletteSpinning) return;
+    const coins = this.profile?.coins ?? 0;
+    const total = this.tableTotal();
+    const k = betKey(bet, at);
+    if (total + this.rChip > coins) return this.tableNote('Zu wenig Münzen für diesen Chip.');
+    if (total + this.rChip > ROULETTE.maxTotal) return this.tableNote(`Höchsteinsatz ${fmt(ROULETTE.maxTotal)} Münzen pro Dreh.`);
+    if (!this.rBets.has(k) && this.rBets.size >= ROULETTE.maxBets) return this.tableNote(`Höchstens ${ROULETTE.maxBets} Felder pro Dreh.`);
+    const cur = this.rBets.get(k);
+    this.rBets.set(k, { bet, pick: at, stake: (cur?.stake ?? 0) + this.rChip });
+    this.rSteps.push({ k, amount: this.rChip });
+    audio.tick();
+    this.syncTable();
+  }
+
+  removeSpot(k) {
+    if (this.rouletteSpinning || !this.rBets.has(k)) return;
+    this.rBets.delete(k);
+    this.rSteps = this.rSteps.filter((st) => st.k !== k);
+    this.syncTable();
+  }
+
+  undoChip() {
+    if (this.rouletteSpinning) return;
+    const last = this.rSteps.pop();
+    if (!last) return;
+    const cur = this.rBets.get(last.k);
+    if (cur) {
+      cur.stake -= last.amount;
+      if (cur.stake <= 0) this.rBets.delete(last.k);
+    }
+    this.syncTable();
+  }
+
+  clearTable() {
+    if (this.rouletteSpinning) return;
+    this.rBets.clear();
+    this.rSteps = [];
+    this.syncTable();
+  }
+
+  tableNote(text) {
+    const info = $('r-info');
+    info.textContent = text;
+    info.classList.remove('warn'); void info.offsetWidth; info.classList.add('warn');
+    clearTimeout(this._noteT);
+    this._noteT = setTimeout(() => this.syncTable(), 1800);
+  }
+
+  syncTable() {
+    const coins = this.profile?.coins ?? 0;
+    const total = this.tableTotal();
+    document.querySelectorAll('#roulette [data-key]').forEach((el) => {
+      const b = this.rBets.get(el.dataset.key);
+      const tok = el.querySelector('.r-tok');
+      tok.classList.toggle('hidden', !b);
+      tok.textContent = b ? (b.stake >= 1000 ? `${Math.round(b.stake / 100) / 10}k` : b.stake) : '';
+      el.classList.toggle('has-chip', !!b);
+    });
+    document.querySelectorAll('#r-chips .r-chip').forEach((el) => {
+      const chip = Number(el.dataset.chip);
+      el.setAttribute('aria-checked', String(chip === this.rChip));
+      el.disabled = this.rouletteSpinning || chip > coins - total;
+    });
+    const info = $('r-info');
+    info.classList.remove('warn');
+    info.replaceChildren();
+    const strong = (t) => { const b = document.createElement('b'); b.textContent = t; return b; };
+    if (!total) {
+      info.append('Chip wählen, dann auf Zahlen oder Felder tippen. ', strong(`Zahl: ×${ROULETTE.bets.number.payout} + Skin`),
+        ` · ab ${FIGURE_STAKE} auf einer Zahl: `, strong('👑 Figur'));
+    } else {
+      const top = Math.max(0, ...[...this.rBets.values()].filter((b) => b.bet === 'number').map((b) => b.stake));
+      const tier = itemTier(top);
+      info.append('Einsatz ', strong(`${fmt(total)} Münzen`), ` auf ${this.rBets.size} ${this.rBets.size === 1 ? 'Feld' : 'Feldern'}`);
+      if (tier) info.append(' · Volltreffer: ', strong(tier.weights.mythic ? 'Skin oder 👑 Figur' : 'Skin'));
+      if (total > coins) info.append(' · ', strong('mehr als dein Guthaben'));
+    }
+    $('btn-roulette-spin').disabled = this.rouletteSpinning || !total || total > coins;
+    $('btn-r-undo').disabled = this.rouletteSpinning || !this.rSteps.length;
+    $('btn-r-clear').disabled = this.rouletteSpinning || !this.rBets.size;
+  }
+
+  renderHistory() {
+    $('roulette-history').replaceChildren(...this.rHistory.map((n) => {
+      const d = document.createElement('span');
+      d.className = `r-dot c-${pocketColor(n)}`;
+      d.textContent = n;
+      return d;
+    }));
+  }
+
+  async openRoulette() {
+    this.showScreen('roulette');
+    if (!this.rouletteSpinning) $('roulette-result').replaceChildren();
+    this.setProfile(this.profile);
+    if (!this.wheel) {
+      const { RouletteWheel } = await import('../game/rouletteWheel.js');
+      this.wheel = new RouletteWheel($('roulette-canvas'));
+      let last = 0;
+      this.wheel.onTick = () => {
+        const now = performance.now();
+        if (now - last > 55) { last = now; audio.wheelTick(); }
+      };
+    }
+    if (this.current === 'roulette') this.wheel.start();
+  }
+
+  rouletteMessage(html, cls = '') {
+    $('roulette-result').innerHTML = `<div class="prize ${cls}">${html}</div>`;
+  }
+
+  async spinRoulette() {
+    if (this.rouletteSpinning || this.current !== 'roulette' || !this.wheel) return;
+    const total = this.tableTotal();
+    if (!total) return this.tableNote('Leg zuerst einen Chip auf den Tisch.');
+    if (!this.profile || this.profile.coins < total) {
+      this.rouletteMessage('Zu wenig Münzen – flieg eine Runde!', 'muted');
+      return;
+    }
+    audio.ensure();
+    this.rouletteSpinning = true;
+    this.syncBackHints();
+    this.syncTable();
+    $('roulette-result').replaceChildren();
+    $('roulette-number').classList.add('hidden');
+    document.querySelectorAll('#roulette .won, #roulette .hit').forEach((el) => el.classList.remove('won', 'hit'));
+    const startCoins = this.profile.coins;
+    let res;
+    try {
+      res = await api.roulette({ bets: [...this.rBets.values()] });
+      if (res.item?.category === 'character') portrait(res.item, true).catch(() => {});
+    } catch (e) {
+      this.rouletteMessage(e.message, 'muted');
+      this.rouletteSpinning = false;
+      await this.refreshProfile();
+      return;
+    }
+    $('roulette-coins').textContent = fmt(startCoins - total);
+    audio.lever();
+    await this.wheel.spin(res.number, reducedMotion());
+    this.rouletteSpinning = false;
+    const badge = $('roulette-number');
+    badge.className = `r-number c-${res.color}`;
+    badge.textContent = res.number;
+    this.rHistory = [res.number, ...this.rHistory].slice(0, 8);
+    this.renderHistory();
+    document.querySelector(`#r-numbers [data-key="${betKey('number', res.number)}"]`)?.classList.add('hit');
+    for (const b of res.bets) if (b.win) document.querySelector(`#roulette [data-key="${betKey(b.bet, b.pick)}"]`)?.classList.add('won');
+    this.game.applyProfile(res.profile);
+    this.countCoins($('roulette-coins'), startCoins - total, res.profile.coins);
+    this.showRouletteResult(res, total);
+    if (res.item && !res.duplicate && await this.game.slotNudge()) this.openAccount('signup');
+  }
+
+  showRouletteResult(res, total) {
+    const where = `${res.number} ${COLOR_NAMES[res.color]}`;
+    const box = $('roulette-result');
+    if (!res.payout && !res.item) {
+      this.rouletteMessage(`${where} – ${LOSE_LINES[Math.floor(Math.random() * LOSE_LINES.length)]}`, 'prize-lose');
+      this.shakeCard('#roulette');
+      audio.lose();
+      return;
+    }
+    const pill = document.createElement('div');
+    pill.className = 'prize';
+    const strong = document.createElement('span');
+    strong.className = 'prize-coins';
+    strong.textContent = res.payout ? `${where} – +${fmt(res.payout)} Münzen` : `${where} – GEWONNEN!`;
+    pill.append(strong);
+    box.replaceChildren(pill);
+    if (res.item) box.append(this.itemCard(res.item, res.duplicate, res.refund));
+    const rainBox = $('roulette-rain');
+    const rar = res.item ? res.item.rarity : null;
+    if (rar === 'mythic' || rar === 'legendary') {
+      audio.jackpot();
+      this.party(rar === 'mythic' ? 'MYTHISCH!' : 'LEGENDÄR!', $('roulette-stage'), res.item.category === 'character' ? res.item : null);
+    } else if (res.item || res.payout >= total * 10) {
+      audio.jackpot();
+      this.party('VOLLTREFFER!', $('roulette-stage'));
+    } else if (res.payout > total) {
+      audio.bigWin();
+      this.rain(30, '#ffe27a', rainBox);
+      this.rain(16, null, rainBox);
+      this.shakeCard('#roulette');
+    } else {
+      audio.win('rare');
+      this.rain(14, null, rainBox);
+    }
   }
 
   openGarage() {
     this.showScreen('garage');
     this.renderGarage();
+    this.warmPortraits();
   }
 
   async refreshProfile() {
@@ -706,14 +1106,35 @@ export class UI {
     const grid = $('garage-grid');
     grid.innerHTML = items.map((it) => {
       const has = inv.has(it.id), rar = RARITIES[it.rarity];
+      const fallback = has ? swatch(it) : '<span class="swatch locked-swatch">?</span>';
+      const url = it.category === 'character' && cachedPortrait(it, has);
+      const look = it.category !== 'character' ? fallback
+        : `<span class="portrait ${has ? it.rarity : 'locked'}" data-portrait="${it.id}" data-owned="${has ? 1 : 0}">${url ? `<img src="${url}" alt="">` : fallback}</span>`;
       return `<button class="item ${has ? '' : 'locked'} ${eq === it.id ? 'equipped' : ''}" data-id="${it.id}" style="--rc:${rar.color}" ${has ? '' : 'disabled'}>
-        ${has ? swatch(it) : '<span class="swatch locked-swatch">?</span>'}
+        ${look}
         <b>${has ? it.name : '???'}</b>
         <small>${rar.label}</small>
         ${eq === it.id ? '<span class="tag">Aktiv</span>' : ''}
       </button>`;
     }).join('');
     grid.querySelectorAll('.item:not(.locked)').forEach((b) => { b.onclick = () => this.equip(b.dataset.id); });
+    for (const it of items) {
+      const has = inv.has(it.id);
+      if (it.category !== 'character' || cachedPortrait(it, has)) continue;
+      portrait(it, has).then((url) => {
+        const slot = grid.querySelector(`[data-portrait="${it.id}"][data-owned="${has ? 1 : 0}"]`);
+        if (!slot || slot.querySelector('img')) return;
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = '';
+        slot.replaceChildren(img);
+      }, () => {});
+    }
+  }
+
+  warmPortraits() {
+    const inv = new Set(this.profile?.inventory ?? []);
+    for (const it of itemsByCategory('character')) portrait(it, inv.has(it.id)).catch(() => {});
   }
 
   openAccount(mode) {

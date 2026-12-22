@@ -1,5 +1,5 @@
 import { ITEMS, DEFAULT_LOADOUT, getItem } from '../../src/shared/items.js';
-import { PRIVACY } from '../../src/shared/economy.js';
+import { PRIVACY, POWERUP_ORDER, noPowerups } from '../../src/shared/economy.js';
 import { ApiError, MSG } from './errors.js';
 
 const DEFAULT_ITEMS = ITEMS.filter((i) => i.default).map((i) => i.id);
@@ -20,9 +20,16 @@ export async function ownedItems(conn, userId) {
   return owned;
 }
 
+export async function powerupCounts(conn, userId) {
+  const rows = await conn.query('SELECT kind, amount FROM powerups WHERE user_id = ?', [userId]);
+  const counts = noPowerups();
+  for (const { kind, amount } of rows) if (POWERUP_ORDER.includes(kind)) counts[kind] = Number(amount);
+  return counts;
+}
+
 export async function loadProfile(conn, userId) {
   const [user] = await conn.query(
-    `SELECT id, username, coins, highscore, best_distance, total_runs, play_flight_ms, play_slot_ms,
+    `SELECT id, username, coins, power_coins, highscore, best_distance, total_runs, play_flight_ms, play_slot_ms,
        consent_version, consent_stats, consent_personal, age_16plus
      FROM users WHERE id = ?`,
     [userId],
@@ -38,6 +45,8 @@ export async function loadProfile(conn, userId) {
     userId: String(user.id),
     username: user.username,
     coins: user.coins,
+    powerCoins: user.power_coins,
+    powerups: await powerupCounts(conn, userId),
     highscore: user.highscore,
     bestDistance: user.best_distance,
     totalRuns: user.total_runs,

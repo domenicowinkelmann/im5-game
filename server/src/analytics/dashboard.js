@@ -6,6 +6,8 @@ const DAY_MS = 86400000;
 const n = (v) => Number(v ?? 0);
 const rate = (part, whole) => (whole > 0 ? Math.round((part / whole) * 1000) / 1000 : null);
 const round1 = (v) => Math.round(v * 10) / 10;
+const change = (value, previous) => (value == null || previous == null || previous <= 0 ? null : Math.round(((value - previous) / previous) * 1000) / 1000);
+const perPlayer = (value, players, digits = 1) => (players > 0 ? Math.round((value / players) * 10 ** digits) / 10 ** digits : null);
 
 const LIVE_DAYS = `
   SELECT user_id AS uid, DATE(created_at) AS day FROM runs WHERE created_at >= ?
@@ -29,8 +31,10 @@ async function range(db, days) {
   const [row] = await db.query(
     `SELECT CAST(UTC_DATE() AS CHAR) AS today, CAST(UTC_DATE() - INTERVAL ? DAY AS CHAR) AS start,
        CAST(UTC_DATE() - INTERVAL LEAST(?, ?) DAY AS CHAR) AS decisionsFrom,
-       CAST(UTC_DATE() - INTERVAL LEAST(?, ?) DAY AS CHAR) AS sessionsFrom`,
-    [days - 1, days - 1, decisionsDays - 1, days - 1, sessionsDays - 1],
+       CAST(UTC_DATE() - INTERVAL LEAST(?, ?) DAY AS CHAR) AS sessionsFrom,
+       CAST(UTC_DATE() + INTERVAL 1 DAY AS CHAR) AS end,
+       CAST(UTC_DATE() - INTERVAL ? DAY AS CHAR) AS prevStart`,
+    [days - 1, days - 1, decisionsDays - 1, days - 1, sessionsDays - 1, 2 * days - 1],
   );
   return row;
 }
@@ -110,9 +114,90 @@ async function nudgeFunnel(db, start) {
   return { byReason: list.map(finish), total: { ...finish(total), registrations: n(registered.c) } };
 }
 
+export async function periodTotals(db, from, to) {
+  const [active] = await db.query(
+    `SELECT COUNT(DISTINCT a.uid) AS c FROM (${LIVE_DAYS}) a WHERE a.day < ?`, [from, from, from, from, from, to],
+  );
+  const [archivedActive] = await db.query(
+    `SELECT COUNT(DISTINCT a.aid) AS c FROM (${ARCHIVE_DAYS}) a WHERE a.day < ?`, [from, from, from, to],
+  );
+  const [created] = await db.query('SELECT COUNT(*) AS c FROM users WHERE created_at >= ? AND created_at < ?', [from, to]);
+  const [archivedNew] = await db.query('SELECT COUNT(*) AS c FROM player_archive WHERE first_day >= ? AND first_day < ?', [from, to]);
+  const [signups] = await db.query('SELECT COUNT(*) AS c FROM users WHERE registered_at >= ? AND registered_at < ?', [from, to]);
+  const [runs] = await db.query(
+    'SELECT COUNT(*) AS c, COALESCE(SUM(duration_ms), 0) / 1000 AS s FROM runs WHERE created_at >= ? AND created_at < ?', [from, to],
+  );
+  const [spins] = await db.query(
+    'SELECT COUNT(*) AS c, COALESCE(SUM(slot_ms), 0) / 1000 AS s FROM spins WHERE created_at >= ? AND created_at < ?', [from, to],
+  );
+  const [doubled] = await db.query(
+    `SELECT COUNT(*) AS c FROM runs
+     WHERE doubled = 1 AND COALESCE(doubled_at, created_at) >= ? AND COALESCE(doubled_at, created_at) < ?`, [from, to],
+  );
+  const [archived] = await db.query(
+    `SELECT COALESCE(SUM(runs), 0) AS r, COALESCE(SUM(flight_s + slot_s), 0) AS s, COALESCE(SUM(spins), 0) AS sp,
+       COALESCE(SUM(doubled), 0) AS x
+     FROM player_archive_days WHERE day >= ? AND day < ?`, [from, to],
+  );
+  return {
+    activePlayers: n(active.c) + n(archivedActive.c),
+    newPlayers: n(created.c) + n(archivedNew.c),
+    signups: n(signups.c),
+    runs: n(runs.c) + n(archived.r),
+    spins: n(spins.c) + n(archived.sp),
+    playSeconds: Math.round(n(runs.s) + n(spins.s) + n(archived.s)),
+    doubled: n(doubled.c) + n(archived.x),
+  };
+}
+
+function glanceOf(now, prev) {
+  const metric = (value, previous) => ({ value, previous, change: change(value, previous) });
+  const avgPlay = (t) => (t.activePlayers > 0 ? Math.round(t.playSeconds / t.activePlayers) : null);
+  return {
+    activePlayers: metric(now.activePlayers, prev.activePlayers),
+    newPlayers: metric(now.newPlayers, prev.newPlayers),
+    signups: { ...metric(now.signups, prev.signups), share: rate(now.signups, now.newPlayers) },
+    playSecondsPerPlayer: metric(avgPlay(now), avgPlay(prev)),
+  };
+}
+
+function topGroups(groups, players, limit, labelNull) {
+  return groups
+    .filter((g) => !g.other && (labelNull || g.value != null))
+    .slice(0, limit)
+    .map((g) => ({ value: g.value, players: g.players, share: rate(g.players, players) }));
+}
+
+async function highlightsOf(db, days, now, interstitials, decisionsComplete) {
+  const aud = await audience(db, days);
+  const weeks = Math.min(ADMIN.weeks.max, Math.max(1, Math.ceil(days / 7)));
+  const ret = await retention(db, weeks);
+  const shareOf = (groups, value) => {
+    const g = groups.find((x) => x.value === value);
+    return g ? rate(g.players, aud.players) : null;
+  };
+  return {
+    audiencePlayers: aud.players,
+    channels: topGroups(aud.referrers, aud.players, 5, true),
+    campaigns: topGroups(aud.utmCampaigns, aud.players, 3, false),
+    sources: topGroups(aud.utmSources, aud.players, 3, false),
+    mobileShare: aud.players >= PRIVACY.minGroupSize ? shareOf(aud.devices, 'mobile') : null,
+    topCountry: topGroups(aud.countries, aud.players, 1, false)[0] ?? null,
+    retention: {
+      weeks,
+      ...Object.fromEntries(ADMIN.retentionDays.map((d) => [`d${d}`, ret.totals[`d${d}`].rate])),
+    },
+    runsPerPlayer: perPlayer(now.runs, now.activePlayers),
+    interstitialsPerPlayer: decisionsComplete ? perPlayer(interstitials, now.activePlayers, 2) : null,
+    doubleRate: rate(now.doubled, now.runs),
+    spins: now.spins,
+    spinsPerPlayer: perPlayer(now.spins, now.activePlayers),
+  };
+}
+
 export async function overview(db, days) {
   const window = await range(db, days);
-  const { today, start, decisionsFrom } = window;
+  const { today, start, decisionsFrom, end, prevStart } = window;
   const series = new Map(dayList(start, days).map((day) => [day, {
     day, newPlayers: 0, signups: 0, activePlayers: 0, runs: 0, playMinutes: 0, doubled: 0, interstitials: 0, nudgesShown: 0,
   }]));
@@ -180,11 +265,18 @@ export async function overview(db, days) {
   const todayRow = rows.find((r) => r.day === today) ?? rows[rows.length - 1];
   const players = n(live.players) + n(gone.players);
   const registered = n(live.registered) + n(gone.registered);
+  const now = await periodTotals(db, start, end);
+  const prev = await periodTotals(db, prevStart, start);
+  const interstitials = rows.reduce((s, r) => s + n(r.interstitials), 0);
+  const { sessionsDays } = PRIVACY.retention;
   return {
     days,
     from: start,
     to: today,
     decisionsFrom,
+    previous: { from: prevStart, to: dayList(prevStart, days)[days - 1] },
+    glance: glanceOf(now, prev),
+    highlights: await highlightsOf(db, days, now, interstitials, decisionsFrom === start),
     kpis: {
       activeToday: todayRow.activePlayers,
       newToday: todayRow.newPlayers,
@@ -193,7 +285,7 @@ export async function overview(db, days) {
       registeredShare: rate(registered, players),
       avgSessionSeconds: sessions.avg_s == null ? null : Math.round(n(sessions.avg_s)),
       sessionsMeasured: n(sessions.c),
-      interstitials: rows.reduce((s, r) => s + n(r.interstitials), 0),
+      interstitials,
       nudgesShown: rows.reduce((s, r) => s + n(r.nudgesShown), 0),
       nudgeSignups: funnel.total.registrations,
       nudgesWithSignup: funnel.total.signups,
@@ -202,7 +294,9 @@ export async function overview(db, days) {
     },
     series: rows,
     notes: [
-      'Tage in UTC. Gelöschte Gäste sind über das anonyme Archiv enthalten.',
+      `Vergleich jeweils mit den ${days} Tagen davor. Tage in UTC. Gelöschte Gäste sind über das anonyme Archiv enthalten.`,
+      'Herkunft, Gerät und Land nur von Spielern mit Statistik-Einwilligung, kleine Gruppen zusammengefasst. Slot-Spins und Verdopplungen nur gesamthaft.',
+      ...(2 * days > sessionsDays ? [`Sessions werden nach ${sessionsDays} Tagen gelöscht. Aktive Spieler der Vorperiode können deshalb leicht unterschätzt sein.`] : []),
       'Die Ø Sessiondauer stammt nur von Spielern mit Statistik-Einwilligung.',
       'Erinnerungen mit Signup: Anteil der gezeigten Erinnerungen, nach denen innerhalb von 24 Stunden registriert wurde (gelöschte Gäste zählen ohne Registrierung mit). Registrierungen zählen jede Registrierung einmal.',
       ...decisionsNote(window),

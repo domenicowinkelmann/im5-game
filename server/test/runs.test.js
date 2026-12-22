@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validateRun, coinAllowance, maxMultiplierFor, maxTunnelsFor, fitsElapsed } from '../../src/shared/runs.js';
-import { COIN_TYPES, MULTIPLIER, TUNNEL_BONUS, STYLE_PER_SECOND, RUN_LIMITS, CHUNK_LENGTH } from '../../src/shared/economy.js';
+import { COIN_TYPES, MULTIPLIER, TUNNEL_BONUS, STYLE_PER_SECOND, RUN_LIMITS, CHUNK_LENGTH, noPowerups } from '../../src/shared/economy.js';
 
 function simulate({ seconds = 60, mult = 3, tunnels = 1, counts = { bronze: 10, silver: 6, gold: 2, diamond: 0 } } = {}) {
   const base = Object.entries(counts).reduce((s, [k, n]) => s + n * COIN_TYPES[k].value, 0);
@@ -21,7 +21,7 @@ function simulate({ seconds = 60, mult = 3, tunnels = 1, counts = { bronze: 10, 
 
 test('accepts a realistic run', () => {
   const run = simulate();
-  assert.deepEqual(validateRun(run), run);
+  assert.deepEqual(validateRun(run), { ...run, powerCoins: 0, powerups: noPowerups() });
 });
 
 test('accepts an instant crash with zero duration', () => {

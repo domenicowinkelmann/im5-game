@@ -209,6 +209,55 @@ test('overview keeps archived guests in the daily series', async () => {
   }
 });
 
+test('overview compares the window with the same number of days before', async () => {
+  const t = await today();
+  const before = (await get('/overview?days=7')).body;
+  assert.deepEqual(before.previous, { from: t.day(13), to: t.day(7) });
+  const old = [await guest(), await guest()];
+  for (const g of old) {
+    await sql(`UPDATE users SET created_at = ${t.at(9, 600)}, last_seen_at = ${t.at(9, 700)} WHERE id = ?`, [g.uid]);
+    await addRun(g.uid, t.at(9, 650), { ms: 60000 });
+  }
+  const fresh = await guest();
+  await addRun(fresh.uid, 'NOW(3)', { ms: 120000 });
+  const after = (await get('/overview?days=7')).body;
+  const g0 = before.glance;
+  const g1 = after.glance;
+  assert.equal(g1.newPlayers.value, g0.newPlayers.value + 1);
+  assert.equal(g1.newPlayers.previous, g0.newPlayers.previous + 2);
+  assert.equal(g1.activePlayers.value, g0.activePlayers.value + 1);
+  assert.equal(g1.activePlayers.previous, g0.activePlayers.previous + 2);
+  const expected = (m) => (m.previous > 0 ? Math.round(((m.value - m.previous) / m.previous) * 1000) / 1000 : null);
+  for (const key of ['activePlayers', 'newPlayers', 'signups', 'playSecondsPerPlayer']) {
+    assert.equal(g1[key].change, expected(g1[key]), key);
+  }
+  assert.equal(after.highlights.spins, after.highlights.spins | 0);
+  assert.ok(after.highlights.runsPerPlayer > 0);
+  await sql('DELETE FROM users WHERE id IN (?, ?, ?)', [old[0].uid, old[1].uid, fresh.uid]);
+});
+
+test('overview highlights stay aggregated and hide small groups', async () => {
+  const res = await get('/overview?days=30');
+  assert.equal(res.status, 200);
+  const hl = res.body.highlights;
+  for (const key of ['audiencePlayers', 'channels', 'campaigns', 'sources', 'mobileShare', 'topCountry', 'retention',
+    'runsPerPlayer', 'interstitialsPerPlayer', 'doubleRate', 'spins', 'spinsPerPlayer']) {
+    assert.ok(key in hl, key);
+  }
+  for (const list of [hl.channels, hl.campaigns, hl.sources]) {
+    for (const g of list) {
+      assert.ok(g.players >= PRIVACY.minGroupSize, JSON.stringify(g));
+      assert.equal(Object.keys(g).sort().join(), 'players,share,value');
+    }
+  }
+  assert.ok(hl.channels.length <= 5 && hl.campaigns.length <= 3 && hl.sources.length <= 3);
+  for (const d of ADMIN.retentionDays) assert.ok(`d${d}` in hl.retention);
+  assert.equal(JSON.stringify(hl).includes('userId'), false);
+  const long = (await get(`/overview?days=${PRIVACY.retention.decisionsDays + 5}`)).body;
+  assert.equal(long.highlights.interstitialsPerPlayer, null);
+  assert.ok(long.notes.some((note) => note.includes('Vorperiode')));
+});
+
 test('nudge to signup counts registrations within 24 hours', async () => {
   const before = (await get('/engagement?days=7')).body.nudges.total;
   const late = await guest();

@@ -1,6 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { START_COINS, ACCOUNT, SESSION, PRIVACY, ADS } from '../../src/shared/economy.js';
+import { START_COINS, ACCOUNT, SESSION, PRIVACY, ADS, POWERUP_ORDER, noPowerups } from '../../src/shared/economy.js';
+import { betWins, betPayout } from '../../src/shared/slots.js';
 
 const KEY = 'wingrush.save.v1';
 const HOUR = 3600000;
@@ -9,7 +10,7 @@ const RUN = {
   distance: 1200, score: 1900, coins: 30, duration: 40, maxMultiplier: 2, tunnels: 1,
   cause: 'Baum erwischt', coinsByType: { bronze: 10, silver: 2, gold: 0, diamond: 0 },
 };
-const PROFILE_KEYS = ['bestDistance', 'coins', 'consent', 'equipped', 'highscore', 'inventory', 'playTime', 'totalRuns', 'userId', 'username'];
+const PROFILE_KEYS = ['bestDistance', 'coins', 'consent', 'equipped', 'highscore', 'inventory', 'playTime', 'powerCoins', 'powerups', 'totalRuns', 'userId', 'username'];
 
 const store = new Map();
 const realNow = Date.now;
@@ -320,3 +321,51 @@ test('mock drops undisplayed decisions like the server and prunes only skipped o
   await mock.engage('gameover', { hour: 15 });
   assert.ok(!saved().decisions.some((d) => d.id === second.id));
 });
+
+test('mock slot, roulette and powerups behave like the server', async () => {
+  store.clear();
+  const api = await freshMock();
+  const start = await api.getMe();
+  assert.equal(start.powerCoins, 0);
+  assert.deepEqual(start.powerups, noPowerups());
+  await assert.rejects(api.spin(), { message: 'Zu wenig Powerup-Münzen' });
+  await assert.rejects(api.roulette({ bets: [{ bet: 'red', stake: 4 }] }), { message: 'Ungültiger Einsatz' });
+  await assert.rejects(api.roulette({ bets: [{ bet: 'red', stake: START_COINS + 10 }] }), { message: 'Zu wenig Münzen' });
+
+  advance(60000);
+  await assert.rejects(api.submitRun({ ...RUN, powerups: { jetpack: 1 } }), { message: 'Powerup nicht vorhanden' });
+  const run = await api.submitRun({ ...RUN, powerCoins: 2 });
+  assert.equal(run.profile.powerCoins, 2);
+
+  const owned = noPowerups();
+  for (let i = 0; i < 2; i++) {
+    const res = await api.spin();
+    assert.equal(res.reels.length, 3);
+    assert.equal(Object.values(res.won).reduce((a, b) => a + b, 0), res.count);
+    assert.ok(res.count <= 3);
+    for (const k of POWERUP_ORDER) owned[k] += res.won[k];
+    assert.deepEqual(res.profile.powerups, owned);
+  }
+  assert.equal((await api.getMe()).powerCoins, 0);
+
+  let coins = (await api.getMe()).coins;
+  const bets = [{ bet: 'number', pick: 17, stake: 10 }, { bet: 'red', stake: 25 }];
+  const spin = await api.roulette({ bets });
+  const payout = bets.reduce((sum, b) => sum + (betWins({ pick: null, ...b }, spin.number) ? betPayout(b.bet, b.stake) : 0), 0);
+  assert.equal(spin.payout, payout);
+  if (spin.number !== 17) assert.equal(spin.item, null);
+  else assert.ok(spin.item);
+  coins += spin.payout + spin.refund - 35;
+  assert.equal(spin.profile.coins, coins);
+  assert.equal(spin.profile.powerCoins, 0);
+
+  const kind = POWERUP_ORDER.find((k) => owned[k] > 0);
+  if (kind) {
+    advance(3600000);
+    const used = await api.submitRun({ ...RUN, powerups: { [kind]: 1 } });
+    assert.equal(used.profile.powerups[kind], owned[kind] - 1);
+  }
+  const reloaded = await freshMock();
+  assert.deepEqual(Object.keys((await reloaded.getMe()).powerups).sort(), [...POWERUP_ORDER].sort());
+});
+

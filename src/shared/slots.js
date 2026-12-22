@@ -1,16 +1,7 @@
-import { SLOT, RARITIES, RARITY_ORDER, ALL_SYMBOLS } from './economy.js';
+import { SLOT, RARITIES, ROULETTE, POWERUPS, POWERUP_ORDER, noPowerups } from './economy.js';
 import { dropPool } from './items.js';
 
-const TABLE = [
-  ['nothing', SLOT.nothing.weight],
-  ['pair', SLOT.pair.weight],
-  ['jackpot', SLOT.jackpot.weight],
-  ...RARITY_ORDER.map((r) => [r, RARITIES[r].weight]),
-];
-const HIGH_SYMBOLS = [RARITIES.legendary.symbol, RARITIES.epic.symbol];
-
 const pick = (rng, list) => list[rng(list.length)];
-const chance = (rng, p) => rng(1000) < p * 1000;
 
 function weighted(rng, table) {
   let x = rng(table.reduce((sum, [, w]) => sum + w, 0));
@@ -21,49 +12,90 @@ function weighted(rng, table) {
   return table[table.length - 1][0];
 }
 
-function distinctReels(rng) {
-  const pool = [...ALL_SYMBOLS];
-  return [0, 1, 2].map(() => pool.splice(rng(pool.length), 1)[0]);
+export const isPowerSymbol = (s) => POWERUP_ORDER.some((k) => POWERUPS[k].icon === s);
+
+export function rollSlot(rng) {
+  const count = weighted(rng, SLOT.wins);
+  const free = [0, 1, 2];
+  const reels = [null, null, null];
+  const won = noPowerups();
+  for (let i = 0; i < count; i++) {
+    const at = free.splice(rng(free.length), 1)[0];
+    const kind = pick(rng, POWERUP_ORDER);
+    won[kind]++;
+    reels[at] = POWERUPS[kind].icon;
+  }
+  const fillers = [...SLOT.fillers];
+  for (let i = 0; i < 3; i++) if (!reels[i]) reels[i] = fillers.splice(rng(fillers.length), 1)[0];
+  return { reels, won, count };
 }
 
-function pairReels(rng) {
-  const s = chance(rng, SLOT.pair.highChance) ? pick(rng, HIGH_SYMBOLS) : pick(rng, ALL_SYMBOLS);
-  const odd = chance(rng, SLOT.pair.thirdReelMiss) ? 2 : rng(2);
-  const reels = [s, s, s];
-  reels[odd] = pick(rng, ALL_SYMBOLS.filter((x) => x !== s));
-  return reels;
+const RED = new Set(ROULETTE.red);
+export const MIN_CHIP = Math.min(...ROULETTE.chips);
+
+export const pocketColor = (n) => (n === 0 ? 'green' : RED.has(n) ? 'red' : 'black');
+
+export function cleanWager(input) {
+  const list = input !== null && typeof input === 'object' && Array.isArray(input.bets) ? input.bets : null;
+  if (!list || !list.length || list.length > ROULETTE.maxBets) return null;
+  const merged = new Map();
+  for (const b of list) {
+    if (b === null || typeof b !== 'object' || Array.isArray(b)) return null;
+    if (typeof b.bet !== 'string' || !Object.hasOwn(ROULETTE.bets, b.bet)) return null;
+    if (!Number.isInteger(b.stake) || b.stake < MIN_CHIP || b.stake > ROULETTE.maxTotal) return null;
+    let at = null;
+    if (b.bet === 'number') {
+      if (!Number.isInteger(b.pick) || b.pick < 0 || b.pick > 36) return null;
+      at = b.pick;
+    }
+    const k = `${b.bet}:${at}`;
+    merged.set(k, { bet: b.bet, pick: at, stake: (merged.get(k)?.stake ?? 0) + b.stake });
+  }
+  const bets = [...merged.values()];
+  const total = bets.reduce((sum, b) => sum + b.stake, 0);
+  if (total > ROULETTE.maxTotal) return null;
+  return { bets, total };
 }
 
-export const isNearMiss = (reels) => reels[0] === reels[1] && reels[1] !== reels[2] && HIGH_SYMBOLS.includes(reels[0]);
-
-export function rollSpin(rng) {
-  const outcome = weighted(rng, TABLE);
-  if (outcome === 'nothing') return { outcome, reels: distinctReels(rng), amount: 0 };
-  if (outcome === 'pair') {
-    return { outcome, reels: pairReels(rng), amount: SLOT.pair.min + rng(SLOT.pair.max - SLOT.pair.min + 1) };
+export function betWins({ bet, pick: at }, n) {
+  if (bet === 'number') return n === at;
+  if (n === 0) return false;
+  switch (bet) {
+    case 'red': return RED.has(n);
+    case 'black': return !RED.has(n);
+    case 'even': return n % 2 === 0;
+    case 'odd': return n % 2 === 1;
+    case 'low': return n <= 18;
+    case 'high': return n >= 19;
+    case 'dozen1': return n <= 12;
+    case 'dozen2': return n >= 13 && n <= 24;
+    case 'dozen3': return n >= 25;
+    default: return false;
   }
-  if (outcome === 'jackpot') {
-    const s = SLOT.jackpot.symbol;
-    return { outcome, reels: [s, s, s], amount: SLOT.jackpot.amount };
-  }
-  const s = RARITIES[outcome].symbol;
-  return { outcome, reels: [s, s, s], amount: 0, item: pick(rng, dropPool(outcome)) };
 }
 
-export function spinResult(spin, owned) {
-  if (spin.outcome === 'nothing') return { result: { kind: 'nothing' }, delta: 0, newItem: null };
-  if (spin.outcome === 'pair' || spin.outcome === 'jackpot') {
-    return {
-      result: { kind: 'coins', amount: spin.amount, combo: spin.outcome, nearMiss: isNearMiss(spin.reels) },
-      delta: spin.amount,
-      newItem: null,
-    };
-  }
-  const duplicate = owned.includes(spin.item.id);
-  const refund = duplicate ? RARITIES[spin.outcome].refund : 0;
-  return {
-    result: { kind: 'item', item: spin.item, duplicate, refund },
-    delta: refund,
-    newItem: duplicate ? null : spin.item.id,
-  };
+export const betPayout = (bet, stake) => Math.floor(stake * ROULETTE.bets[bet].payout);
+
+export const itemTier = (stake) => ROULETTE.itemTiers.find((t) => stake >= t.min) ?? null;
+
+export function rollRoulette(rng, wager) {
+  const number = rng(37);
+  const bets = wager.bets.map((b) => {
+    const win = betWins(b, number);
+    return { ...b, win, payout: win ? betPayout(b.bet, b.stake) : 0 };
+  });
+  const payout = bets.reduce((sum, b) => sum + b.payout, 0);
+  const hit = bets.find((b) => b.bet === 'number' && b.win);
+  const tier = hit ? itemTier(hit.stake) : null;
+  const rarity = tier ? weighted(rng, Object.entries(tier.weights)) : null;
+  return { number, color: pocketColor(number), bets, payout, rarity };
+}
+
+export function rouletteItem(rng, rarity, owned) {
+  if (!rarity) return { item: null, duplicate: false, refund: 0 };
+  const pool = dropPool(rarity);
+  const fresh = pool.filter((i) => !owned.includes(i.id));
+  const item = pick(rng, rarity === 'mythic' && fresh.length ? fresh : pool);
+  const duplicate = owned.includes(item.id);
+  return { item, duplicate, refund: duplicate ? RARITIES[rarity].refund : 0 };
 }

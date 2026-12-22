@@ -12,7 +12,7 @@ export function privacyHtml() {
 
     <h3>Notwendige Daten</h3>
     <p>Damit Wingrush funktioniert, speichern wir: dein Konto (Benutzername, Passwort nur als sicherer Hash), deinen Spielstand
-      (Münzen, Items, Highscore, Spielzeit), deine Runs und Spins mit Zeitpunkt, den Zeitpunkt deiner letzten Aktivität und die
+      (Münzen, Powerup-Münzen, Powerups, Items, Highscore, Spielzeit), deine Runs, Spins und Roulette-Drehs mit Zeitpunkt, den Zeitpunkt deiner letzten Aktivität und die
       Nummer deiner Spielsitzung, deine Auswahl in diesem Datenschutz-Dialog samt Altersangabe, Daten zur Prüfung gegen Betrug
       sowie welche Werbepausen und Hinweise du wann gesehen hast und ob du einen Hinweis mit «Später» geschlossen hast
       (damit wir die Obergrenzen einhalten).

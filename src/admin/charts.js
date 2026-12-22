@@ -400,31 +400,11 @@ export function cohortTable({ cohorts, weeks, dKeys }) {
     h('table', { class: 'data cohort' }, h('thead', {}, head), h('tbody', {}, rows)));
 }
 
-export function sparkline(values, { slot = 1, height = 32 } = {}) {
-  if (!values?.some(isNum)) return null;
-  const draw = (W) => {
-    const max = maxOf(values) || 1;
-    const n = values.length;
-    const xs = (i) => 3 + (n > 1 ? (i * (W - 6)) / (n - 1) : (W - 6) / 2);
-    const ys = scaleLinear([0, max], [height - 4, 4]);
-    const svg = s('svg', { class: 'spark', width: W, height, viewBox: `0 0 ${W} ${height}`, 'aria-hidden': 'true' });
-    for (const seg of segmentsOf(values)) {
-      const d = seg.map(([i, v], j) => `${j ? 'L' : 'M'}${xs(i).toFixed(1)},${ys(v).toFixed(1)}`).join('');
-      svg.append(s('path', { class: 'spark-line', d }));
-    }
-    const last = values.findLastIndex(isNum);
-    svg.append(s('circle', { class: 'dot', cx: xs(last), cy: ys(values[last]), r: 3.5, style: { fill: seriesColor(slot) } }));
-    return svg;
-  };
-  return responsive(draw, 'spark-box');
-}
-
-export function kpiTile({ label, value, sub, spark }) {
+export function kpiTile({ label, value, sub }) {
   return h('div', { class: 'kpi' },
     h('span', { class: 'kpi-label', text: label }),
     h('strong', { class: 'kpi-value', text: value }),
-    sub ? h('span', { class: 'kpi-sub', text: sub }) : null,
-    spark ? sparkline(spark) : null);
+    sub ? h('span', { class: 'kpi-sub', text: sub }) : null);
 }
 
 export function meter(rate) {
@@ -446,17 +426,22 @@ export function dataTable({ columns, rows, caption, empty = 'Keine Daten' }) {
 export function figure({ title, subtitle, chart, table, legendItems, legendMark, notes, actions, wide = false }) {
   const chartWrap = h('div', { class: 'figure-chart' }, chart);
   const tableWrap = table ? h('div', { class: 'figure-table', hidden: true }) : null;
-  let showing = false;
-  const btn = table ? h('button', { type: 'button', class: 'btn btn-ghost btn-small', 'aria-pressed': 'false', text: 'Tabelle' }) : null;
-  btn?.addEventListener('click', () => {
-    showing = !showing;
+  const icon = (...paths) => s('svg', { class: 'seg-svg', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, paths.map(([tag, attrs]) => s(tag, attrs)));
+  const chartBtn = h('button', { type: 'button', class: 'seg seg-icon', 'aria-pressed': 'true', 'aria-label': 'Diagramm', title: 'Diagramm' },
+    icon(['path', { d: 'M3 3v16a2 2 0 0 0 2 2h16' }], ['path', { d: 'm19 9-5 5-4-4-3 3' }]));
+  const tableBtn = h('button', { type: 'button', class: 'seg seg-icon', 'aria-pressed': 'false', 'aria-label': 'Tabelle', title: 'Tabelle' },
+    icon(['rect', { x: 3, y: 3, width: 18, height: 18, rx: 2 }], ['path', { d: 'M3 9h18' }], ['path', { d: 'M3 15h18' }], ['path', { d: 'M12 3v18' }]));
+  const show = (showing) => {
     if (showing && !tableWrap.firstChild) tableWrap.append(dataTable(typeof table === 'function' ? table() : table));
     chartWrap.hidden = showing;
     tableWrap.hidden = !showing;
-    btn.textContent = showing ? 'Diagramm' : 'Tabelle';
-    btn.setAttribute('aria-pressed', String(showing));
+    chartBtn.setAttribute('aria-pressed', String(!showing));
+    tableBtn.setAttribute('aria-pressed', String(showing));
     hideTip();
-  });
+  };
+  chartBtn.addEventListener('click', () => show(false));
+  tableBtn.addEventListener('click', () => show(true));
+  const btn = table ? h('div', { class: 'segmented', role: 'group', 'aria-label': 'Ansicht' }, chartBtn, tableBtn) : null;
   return h('section', { class: `card figure${wide ? ' wide' : ''}` },
     h('header', { class: 'figure-head' },
       h('div', {}, h('h2', { text: title }), subtitle ? h('p', { class: 'sub', text: subtitle }) : null),

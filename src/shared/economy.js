@@ -16,23 +16,65 @@ export const MULTIPLIER = {
 export const TUNNEL_BONUS = 250;
 export const STYLE_PER_SECOND = 15;
 
-export const SPIN_COST = 100;
 export const START_COINS = 150;
 
-export const RARITY_ORDER = ['common', 'rare', 'epic', 'legendary'];
+export const POWERUP_ORDER = ['jetpack', 'shield', 'magnet'];
+export const POWERUPS = {
+  jetpack: {
+    label: 'Jetpack', icon: '🚀', key: 'Digit1', color: '#ff7a1a', seconds: 6,
+    altitude: 30, speed: 72, coinSpacing: 6, coinLead: 80, coinStart: 55, coinAllowance: 14000,
+    lanes: 4, laneGap: 8, laneSwitch: 0.22, blend: 0.55, maxBase: 30,
+  },
+  shield: { label: 'Rammschild', icon: '🛡️', key: 'Digit2', color: '#3fa7ff', seconds: 8, coinAllowance: 600 },
+  magnet: { label: 'Magnet', icon: '🧲', key: 'Digit3', color: '#ff4d6d', seconds: 10, radius: 18, coinAllowance: 2500 },
+};
+export const POWERUP_RULES = { graceSeconds: 1.5 };
+export const noPowerups = () => Object.fromEntries(POWERUP_ORDER.map((k) => [k, 0]));
+
+export const POWER_COIN = { minChunk: 2, chance: 0.5625, minAlt: 9, maxAlt: 16, spread: 12, label: 'Powerup-Münze', icon: '⚡' };
+
+export const ROULETTE = {
+  chips: [10, 25, 50, 100, 250, 500],
+  maxBets: 40,
+  maxTotal: 5000,
+  bets: {
+    red: { label: 'Rot', payout: 1.5 },
+    black: { label: 'Schwarz', payout: 1.5 },
+    even: { label: 'Gerade', payout: 1.5 },
+    odd: { label: 'Ungerade', payout: 1.5 },
+    low: { label: '1–18', payout: 1.5 },
+    high: { label: '19–36', payout: 1.5 },
+    dozen1: { label: '1–12', payout: 2.5 },
+    dozen2: { label: '13–24', payout: 2.5 },
+    dozen3: { label: '25–36', payout: 2.5 },
+    number: { label: 'Zahl', payout: 30 },
+  },
+  itemTiers: [
+    { min: 500, weights: { legendary: 60, mythic: 40 } },
+    { min: 150, weights: { epic: 50, legendary: 40, mythic: 10 } },
+    { min: 50, weights: { rare: 60, epic: 35, legendary: 5 } },
+    { min: 10, weights: { common: 75, rare: 25 } },
+  ],
+  wheel: [0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26],
+  red: [1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36],
+};
+
+export const DIFFICULTY = { rampChunks: 22, max: 2.5, pace: 0.16 };
+
+export const RARITY_ORDER = ['common', 'rare', 'epic', 'legendary', 'mythic'];
 export const RARITIES = {
   common:    { label: 'Gewöhnlich', color: '#9aa7b8', weight: 110, refund: 15,  symbol: '🪂' },
   rare:      { label: 'Selten',     color: '#3fa7ff', weight: 25, refund: 40,  symbol: '🔥' },
   epic:      { label: 'Episch',     color: '#b46cff', weight: 7,  refund: 100, symbol: '⭐' },
   legendary: { label: 'Legendär',   color: '#ffb020', weight: 3,  refund: 300, symbol: '💎' },
+  mythic:    { label: 'Mythisch',   color: '#e03cff', weight: 1,  refund: 500, symbol: '👑' },
 };
 export const SLOT = {
-  nothing: { weight: 700 },
-  pair: { weight: 150, min: 30, max: 70, highChance: 0.5, thirdReelMiss: 0.7 },
-  jackpot: { weight: 5, amount: 300, symbol: '🪙' },
+  cost: 1,
+  wins: [[0, 40], [1, 38], [2, 17], [3, 5]],
+  fillers: ['🍀', '🪂', '🦅', '⭐', '🔥'],
 };
-export const FILLER_SYMBOLS = ['🪙', '🦅', '🚁', '🍀'];
-export const ALL_SYMBOLS = [...RARITY_ORDER.map((r) => RARITIES[r].symbol), ...FILLER_SYMBOLS];
+export const SLOT_SYMBOLS = [...POWERUP_ORDER.map((k) => POWERUPS[k].icon), ...SLOT.fillers];
 
 export const CHUNK_LENGTH = 160;
 
@@ -40,7 +82,7 @@ export const RUN_LIMITS = {
   maxCoinsPerSecond: 80,
   coinBuffer: 500,
   bufferSeconds: 20,
-  maxSpeed: 90,
+  maxSpeed: 125,
   distanceBuffer: 50,
   maxDuration: 1800,
   minGapSeconds: 0.5,
@@ -149,6 +191,7 @@ export const EVENTS = {
   rewarded_ad_start: ['placement'],
   rewarded_ad_complete: ['placement'],
   screen_view: ['screen'],
+  powerup_use: ['kind'],
 };
 
 export const EVENT_LIMITS = { maxBytes: 2000, maxString: 40 };

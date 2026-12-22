@@ -4,9 +4,9 @@ import { loadConfig } from '../src/config.js';
 import { createPool } from '../src/db.js';
 import { createApp } from '../src/app.js';
 
-export const PROFILE_KEYS = ['bestDistance', 'coins', 'consent', 'equipped', 'highscore', 'inventory', 'playTime', 'totalRuns', 'userId', 'username'];
+export const PROFILE_KEYS = ['bestDistance', 'coins', 'consent', 'equipped', 'highscore', 'inventory', 'playTime', 'powerCoins', 'powerups', 'totalRuns', 'userId', 'username'];
 
-const TABLES = ['player_archive_days', 'player_archive', 'decisions', 'player_profiles', 'play_sessions', 'events', 'spins', 'runs', 'loadout', 'inventory', 'sessions', 'users'];
+const TABLES = ['player_archive_days', 'player_archive', 'decisions', 'player_profiles', 'play_sessions', 'events', 'roulette_spins', 'powerups', 'spins', 'runs', 'loadout', 'inventory', 'sessions', 'users'];
 
 export async function resetDatabase(config) {
   const sql = await readFile(new URL('../sql/schema.sql', import.meta.url), 'utf8');

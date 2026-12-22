@@ -14,11 +14,12 @@
     <div id="flash"></div>
     <div id="popups"></div>
     <div id="banner"></div>
+    <div id="party" class="party hidden" aria-hidden="true"><div class="beams"></div><div class="wash"></div><div id="party-text" class="party-text">MEGA WIN!</div><div id="party-figure" class="party-figure hidden"></div></div>
 
     <section id="hud" class="hidden">
       <div class="hud-top">
         <div class="hud-box"><span class="hud-label">Distanz</span><span id="hud-dist" class="hud-value">0 m</span></div>
-        <div class="hud-box hud-coins"><span class="coin-icon"></span><span id="hud-coins" class="hud-value">0</span></div>
+        <div class="hud-box hud-coins"><span class="coin-icon"></span><span id="hud-coins" class="hud-value">0</span><span id="hud-power-wrap" class="hud-power hidden">⚡<span id="hud-power">0</span></span></div>
         <div class="hud-box"><span class="hud-label">Score</span><span id="hud-score" class="hud-value">0</span></div>
       </div>
       <div class="hud-bottom">
@@ -29,28 +30,30 @@
         </div>
         <div class="hud-speed"><span id="hud-speed">0</span><small>km/h</small></div>
       </div>
+      <div id="powerbar" class="powerbar" role="group" aria-label="Powerups"></div>
       <div id="hud-hint" class="hud-hint">
-        <span class="desk">← → lenken · ↑ hochziehen · ↓ Sturzflug</span>
+        <span class="desk">← → lenken · ↑ hochziehen · ↓ Sturzflug · 1 2 3 Powerups</span>
         <span class="touch">Ziehen zum Lenken · hoch = steigen · runter = Sturzflug</span>
       </div>
     </section>
 
     <section id="menu" class="screen">
+      <div id="menu-rain" class="coin-rain" aria-hidden="true"></div>
       <div class="card menu-card">
         <button id="btn-account" class="account-chip" type="button" disabled>👤 <span id="menu-user">Gast</span></button>
-        <h1 class="logo">WING<span>RUSH</span></h1>
+        <h1 id="logo" class="logo">WING<span>RUSH</span></h1>
         <p class="tagline">Je näher am Fels, desto mehr Münzen.</p>
         <div class="stats-row">
           <div class="stat"><span class="coin-icon"></span><b id="menu-coins">0</b></div>
+          <div class="stat" title="Powerup-Münzen"><span class="power-icon">⚡</span><b id="menu-power">0</b></div>
           <div class="stat">🏆 <b id="menu-best">0</b></div>
         </div>
         <p id="menu-error" class="form-error hidden"></p>
         <button id="btn-reconnect" class="btn hidden">Nochmal versuchen</button>
         <button id="btn-play" class="btn btn-primary btn-big" disabled>Fliegen</button>
-        <div class="btn-row">
-          <button id="btn-slots" class="btn" disabled>🎰 Glücksautomat<span id="slot-badge" class="badge-dot hidden"></span></button>
-          <button id="btn-garage" class="btn" disabled>🧥 Garage</button>
-        </div>
+        <button id="btn-roulette" class="btn btn-casino btn-roulette" disabled>🎡 Roulette <span class="jackpot-chip power-chip">👑 FIGUREN &amp; SKINS</span><span id="roulette-badge" class="badge-dot hidden"></span></button>
+        <button id="btn-slots" class="btn btn-casino" disabled>🎰 Glücksautomat <span class="jackpot-chip">⚡ POWERUPS</span><span id="slot-badge" class="badge-dot hidden"></span></button>
+        <button id="btn-garage" class="btn" disabled>🧥 Garage</button>
         <button id="btn-privacy" class="btn btn-ghost btn-small" type="button">Datenschutz</button>
       </div>
     </section>
@@ -67,35 +70,63 @@
           <div class="hl"><span>Münzen</span><b id="go-coins"></b></div>
           <div><span>Max. Multi</span><b id="go-mult"></b></div>
         </div>
+        <p id="go-power" class="go-power hidden"></p>
+        <p id="go-hint" class="casino-hint"></p>
         <button id="btn-double" class="btn btn-ad">▶ Münzen verdoppeln <small>Werbung</small></button>
         <button id="btn-retry" class="btn btn-primary btn-big">Nochmal <small>Leertaste</small></button>
-        <div class="btn-row">
-          <button id="btn-go-slots" class="btn">🎰 Automat</button>
-          <button id="btn-menu" class="btn btn-ghost">Menü</button>
+        <div class="go-casino">
+          <button id="btn-go-roulette" class="btn btn-casino btn-casino-sm btn-roulette hidden">🎡 Roulette</button>
+          <button id="btn-go-slots" class="btn btn-casino btn-casino-sm hidden">🎰 Automat</button>
         </div>
+        <button id="btn-menu" class="btn btn-ghost">Menü</button>
       </div>
     </section>
 
     <section id="slots" class="screen hidden">
       <div id="coin-rain" class="coin-rain" aria-hidden="true"></div>
       <div class="card slot-card">
+        <button class="icon-back" type="button" data-back aria-label="Zurück" title="Zurück"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <h2 class="title">Glücksautomat</h2>
-        <div id="machine" class="machine">
-          <div id="bulbs" class="bulbs" aria-hidden="true"></div>
-          <div class="reels">
-            <div class="reel"><div class="strip"></div></div>
-            <div class="reel"><div class="strip"></div></div>
-            <div class="reel"><div class="strip"></div></div>
-          </div>
-          <div class="payline"></div>
+        <div id="machine" class="slot-stage">
+          <canvas id="slot-canvas" role="img" aria-label="Glücksautomat mit drei Walzen"></canvas>
           <div id="slot-flash" class="slot-flash"></div>
-          <button id="lever" class="lever" type="button" aria-label="Hebel ziehen"><span class="lever-arm"><span class="lever-knob"></span></span></button>
+          <div id="slot-result" class="stage-result" aria-live="polite"></div>
         </div>
-        <div id="slot-result" class="slot-result"></div>
-        <div id="paytable" class="paytable"></div>
-        <div class="stats-row"><div class="stat"><span class="coin-icon"></span><b id="slot-coins">0</b></div></div>
-        <button id="btn-spin" class="btn btn-primary btn-big">Drehen <small id="spin-cost">100</small></button>
-        <button class="btn btn-ghost" data-back>Zurück</button>
+        <div class="casino-actions slot-actions">
+          <div class="stat" title="Powerup-Münzen"><span class="power-icon">⚡</span><b id="slot-coins">0</b></div>
+          <div id="paytable" class="paytable"></div>
+          <button id="btn-spin" class="btn btn-primary btn-big">Drehen <small id="spin-cost">1 ⚡</small></button>
+        </div>
+      </div>
+    </section>
+
+    <section id="roulette" class="screen hidden">
+      <div id="roulette-rain" class="coin-rain" aria-hidden="true"></div>
+      <div class="card roulette-card">
+        <button class="icon-back" type="button" data-back aria-label="Zurück" title="Zurück"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <h2 class="title">Roulette</h2>
+        <div id="roulette-stage" class="roulette-stage">
+          <canvas id="roulette-canvas" aria-label="Roulette-Rad"></canvas>
+          <div id="roulette-history" class="r-history" aria-label="Letzte Zahlen"></div>
+          <div id="roulette-number" class="r-number hidden" aria-live="polite"></div>
+          <div id="roulette-result" class="stage-result" aria-live="polite"></div>
+        </div>
+        <div class="r-table">
+          <div id="r-numbers" class="r-numbers" aria-label="Zahlen"></div>
+          <div id="r-bets" class="r-bets" aria-label="Aussenwetten"></div>
+        </div>
+        <div class="r-stake">
+          <div id="r-chips" class="r-chips" role="radiogroup" aria-label="Chip"></div>
+          <p id="r-info" class="r-info" aria-live="polite"></p>
+          <div class="stat r-coins" title="Münzen"><span class="coin-icon"></span><b id="roulette-coins">0</b></div>
+        </div>
+        <div class="casino-actions r-actions">
+          <div class="r-tools">
+            <button id="btn-r-undo" class="btn btn-small" type="button">Rückgängig</button>
+            <button id="btn-r-clear" class="btn btn-small" type="button">Leeren</button>
+          </div>
+          <button id="btn-roulette-spin" class="btn btn-primary btn-big">Drehen</button>
+        </div>
       </div>
     </section>
 
@@ -105,6 +136,7 @@
         <div class="tabs">
           <button class="tab active" data-cat="suit">Anzüge</button>
           <button class="tab" data-cat="trail">Spuren</button>
+          <button class="tab" data-cat="character">Figuren</button>
         </div>
         <div class="progress"><div id="garage-progress-fill"></div><span id="garage-progress"></span></div>
         <div id="garage-grid" class="item-grid"></div>

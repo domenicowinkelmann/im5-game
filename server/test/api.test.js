@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, PROFILE_KEYS } from './helpers.js';
-import { START_COINS, SPIN_COST, DOUBLE, RUN_LIMITS, PLAYTIME } from '../../src/shared/economy.js';
+import { START_COINS, DOUBLE, RUN_LIMITS, PLAYTIME } from '../../src/shared/economy.js';
 import { DEFAULT_LOADOUT, ITEMS } from '../../src/shared/items.js';
 
 let app;
@@ -25,7 +25,7 @@ async function agedGuest() {
   return g;
 }
 
-const setCoins = (userId, coins) => app.pool.query('UPDATE users SET coins = ? WHERE id = ?', [coins, Number(userId)]);
+const setPowerCoins = (userId, n) => app.pool.query('UPDATE users SET power_coins = ? WHERE id = ?', [n, Number(userId)]);
 const ageRuns = (userId, seconds) => app.pool.query(
   'UPDATE runs SET created_at = NOW(3) - INTERVAL ? SECOND WHERE user_id = ?', [seconds, Number(userId)]);
 
@@ -217,38 +217,33 @@ test('double: once, own run only, inside the window, daily cap', async () => {
   assert.deepEqual(await app.call('POST', `/runs/${capped.body.runId}/double`, { token: g.token }), { status: 429, body: { error: 'Tageslimit erreicht' } });
 });
 
-test('spin charges coins and returns the mock result shape', async () => {
+test('spin charges a power coin and pays up to three powerups', async () => {
   const g = await guest();
+  assert.deepEqual(await app.call('POST', '/spin', { token: g.token }), { status: 400, body: { error: 'Zu wenig Powerup-Münzen' } });
+  await setPowerCoins(g.profile.userId, 2);
   const res = await app.call('POST', '/spin', { token: g.token });
   assert.equal(res.status, 200);
   assert.equal(res.body.reels.length, 3);
-  const { result, profile } = res.body;
-  if (result.kind === 'nothing') {
-    assert.deepEqual(result, { kind: 'nothing' });
-    assert.equal(profile.coins, START_COINS - SPIN_COST);
-  } else if (result.kind === 'coins') {
-    assert.deepEqual(Object.keys(result).sort(), ['amount', 'combo', 'kind', 'nearMiss']);
-    assert.equal(profile.coins, START_COINS - SPIN_COST + result.amount);
-  } else {
-    assert.deepEqual(Object.keys(result).sort(), ['duplicate', 'item', 'kind', 'refund']);
-    assert.ok(result.item.name && result.item.rarity && result.item.category);
-    assert.equal(profile.coins, START_COINS - SPIN_COST + result.refund);
-    if (!result.duplicate) assert.ok(profile.inventory.includes(result.item.id));
-  }
-  await setCoins(g.profile.userId, 0);
-  assert.deepEqual(await app.call('POST', '/spin', { token: g.token }), { status: 400, body: { error: 'Zu wenig Münzen' } });
+  const { won, count, profile } = res.body;
+  assert.equal(Object.values(won).reduce((a, b) => a + b, 0), count);
+  assert.ok(count >= 0 && count <= 3);
+  assert.equal(profile.powerCoins, 1);
+  assert.equal(profile.coins, START_COINS);
+  assert.deepEqual(profile.powerups, won);
+  const [row] = await app.pool.query('SELECT outcome, won, coins_delta FROM spins WHERE user_id = ?', [Number(g.profile.userId)]);
+  assert.equal(row.outcome, count ? 'win' : 'nothing');
+  assert.equal(row.coins_delta, 0);
+  assert.deepEqual(typeof row.won === 'string' ? JSON.parse(row.won) : row.won, won);
 });
 
 test('parallel spins never overspend', async () => {
   const g = await guest();
-  await setCoins(g.profile.userId, SPIN_COST);
+  await setPowerCoins(g.profile.userId, 1);
   const results = await Promise.all(Array.from({ length: 5 }, () => app.call('POST', '/spin', { token: g.token })));
-  const ok = results.filter((r) => r.status === 200);
-  assert.equal(ok.length, 1);
-  assert.ok(results.filter((r) => r.status !== 200).every((r) => r.body.error === 'Zu wenig Münzen'));
-  const [{ coins }] = await app.pool.query('SELECT coins FROM users WHERE id = ?', [Number(g.profile.userId)]);
-  const r = ok[0].body.result;
-  assert.equal(coins, r.kind === 'coins' ? r.amount : r.kind === 'item' ? r.refund : 0);
+  assert.equal(results.filter((r) => r.status === 200).length, 1);
+  assert.ok(results.filter((r) => r.status !== 200).every((r) => r.body.error === 'Zu wenig Powerup-Münzen'));
+  const [{ power_coins: left }] = await app.pool.query('SELECT power_coins FROM users WHERE id = ?', [Number(g.profile.userId)]);
+  assert.equal(left, 0);
 });
 
 test('equip only owned items', async () => {
@@ -282,7 +277,7 @@ test('play time counts flight time and time at the slot machine', async () => {
   const run = await app.call('POST', '/runs', { token: g.token, body: RUN });
   assert.deepEqual(run.body.profile.playTime, { flight: RUN.duration, slots: 0, total: RUN.duration });
 
-  await setCoins(uid, SPIN_COST * 3);
+  await setPowerCoins(uid, 3);
   const first = await app.call('POST', '/spin', { token: g.token });
   assert.equal(first.body.profile.playTime.slots, PLAYTIME.spinSeconds);
 
@@ -305,7 +300,7 @@ test('runs and spins store the session number and spins the slot time', async ()
   const g = await agedGuest();
   const uid = Number(g.profile.userId);
   assert.equal((await app.call('POST', '/runs', { token: g.token, body: RUN })).status, 200);
-  await setCoins(uid, SPIN_COST * 2);
+  await setPowerCoins(uid, 2);
   assert.equal((await app.call('POST', '/spin', { token: g.token })).status, 200);
   await app.pool.query(
     'UPDATE users SET last_seen_at = NOW(3) - INTERVAL 31 MINUTE, last_run_at = NOW(3) - INTERVAL 1 HOUR WHERE id = ?', [uid]);

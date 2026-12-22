@@ -12,13 +12,13 @@ export function rangeControl(ctx, { key, value, options, max, unit }) {
   const list = [...new Set([...options.filter((o) => o <= max), value])].sort((a, b) => a - b);
   return h('div', { class: 'range', role: 'group', 'aria-label': 'Zeitraum' },
     h('span', { class: 'range-label', text: 'Zeitraum' }),
-    list.map((o) => h('button', {
+    h('div', { class: 'segmented' }, list.map((o) => h('button', {
       type: 'button',
-      class: 'chip',
+      class: 'seg',
       'aria-pressed': String(o === value),
       text: `${o} ${unit}`,
-      onclick: () => ctx.setQuery({ [key]: o }),
-    })));
+      onclick: () => { if (o !== value) ctx.setQuery({ [key]: o }); },
+    }))));
 }
 
 export function pageHead(title, sub, controls = null) {
@@ -43,9 +43,10 @@ export function seriesTable(days, series, formatDayFn = formatDay) {
 export function notesCard(notes, title = 'Hinweise') {
   const list = (Array.isArray(notes) ? notes : [notes]).filter(Boolean);
   if (!list.length) return null;
-  return h('section', { class: 'card notes-card' }, h('h2', { text: title }), note(list));
+  return h('details', { class: 'card notes-card' }, h('summary', { text: title }), note(list));
 }
 
 export const grid = (...children) => h('div', { class: 'grid' }, ...children);
+export const grid3 = (...children) => h('div', { class: 'grid grid-3' }, ...children);
 export const kpiRow = (...children) => h('div', { class: 'kpis' }, ...children);
 export const page = (...children) => h('div', { class: 'page' }, ...children);

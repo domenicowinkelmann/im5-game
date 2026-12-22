@@ -43,6 +43,7 @@ test('a guest inactive for 25 hours is archived and removed', async () => {
   await app.pool.query('UPDATE users SET last_run_at = NOW(3) - INTERVAL 1 HOUR WHERE id = ?', [uid]);
   const second = await app.call('POST', '/runs', { token, body: RUN });
   assert.equal(second.status, 200);
+  await app.pool.query('UPDATE users SET power_coins = 1 WHERE id = ?', [uid]);
   assert.equal((await app.call('POST', '/spin', { token })).status, 200);
   await app.pool.query('UPDATE runs SET doubled = 1, doubled_at = NOW(3) WHERE public_id = ?', [second.body.runId]);
   await app.pool.query(
@@ -188,6 +189,7 @@ test('the first start after an update keeps guests who played recently', async (
   const { token, uid } = await guest();
   await app.pool.query('UPDATE users SET created_at = NOW(3) - INTERVAL 3 DAY WHERE id = ?', [uid]);
   assert.equal((await app.call('POST', '/runs', { token, body: RUN })).status, 200);
+  await app.pool.query('UPDATE users SET power_coins = 1 WHERE id = ?', [uid]);
   assert.equal((await app.call('POST', '/spin', { token })).status, 200);
   await app.pool.query('UPDATE runs SET created_at = NOW(3) - INTERVAL 2 HOUR WHERE user_id = ?', [uid]);
   await app.pool.query('UPDATE spins SET created_at = NOW(3) - INTERVAL 1 HOUR WHERE user_id = ?', [uid]);

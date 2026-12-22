@@ -44,7 +44,7 @@ function confirmDelete(name, id) {
       h('div', { class: 'dialog-actions' }, cancel, ok));
     const done = (value) => {
       dialog.close();
-      dialog.remove();
+      setTimeout(() => dialog.remove(), 300);
       resolve(value);
     };
     cancel.addEventListener('click', () => done(false));

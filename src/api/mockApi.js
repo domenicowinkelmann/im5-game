@@ -1,9 +1,9 @@
 import { ITEMS, DEFAULT_LOADOUT, getItem } from '../shared/items.js';
 import {
-  SPIN_COST, START_COINS, DOUBLE, ACCOUNT, PLAYTIME, SESSION, PRIVACY, ADS, NUDGE, PLACEMENTS, OUTCOMES, STATS_OUTCOMES,
-  cleanEvent, cleanContext,
+  SLOT, START_COINS, DOUBLE, ACCOUNT, PLAYTIME, SESSION, PRIVACY, ADS, NUDGE, PLACEMENTS, OUTCOMES, STATS_OUTCOMES,
+  POWERUP_ORDER, cleanEvent, cleanContext, noPowerups,
 } from '../shared/economy.js';
-import { rollSpin, spinResult } from '../shared/slots.js';
+import { rollSlot, rollRoulette, cleanWager, rouletteItem } from '../shared/slots.js';
 import { validateRun, fitsElapsed } from '../shared/runs.js';
 import { decide } from '../shared/engagement.js';
 
@@ -21,6 +21,8 @@ function freshState() {
     userId: 'guest-' + Math.random().toString(36).slice(2, 10),
     username: null,
     coins: START_COINS,
+    powerCoins: 0,
+    powerups: noPowerups(),
     highscore: 0,
     bestDistance: 0,
     totalRuns: 0,
@@ -36,6 +38,7 @@ function freshState() {
     lastRunAt: null,
     runs: [],
     spins: [],
+    rouletteSpins: [],
     events: [],
     playSessions: [],
     decisions: [],
@@ -48,7 +51,13 @@ function freshState() {
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return { ...freshState(), ...JSON.parse(raw) };
+    if (raw) {
+      const saved = { ...freshState(), ...JSON.parse(raw) };
+      saved.powerups = { ...noPowerups(), ...saved.powerups };
+      saved.equipped = { ...DEFAULT_LOADOUT, ...saved.equipped };
+      for (const i of ITEMS) if (i.default && !saved.inventory.includes(i.id)) saved.inventory.push(i.id);
+      return saved;
+    }
   } catch (e) {}
   return freshState();
 }
@@ -106,6 +115,8 @@ function profile() {
     userId: state.userId,
     username: state.username ?? null,
     coins: state.coins,
+    powerCoins: state.powerCoins,
+    powerups: { ...state.powerups },
     highscore: state.highscore,
     bestDistance: state.bestDistance,
     totalRuns: state.totalRuns,
@@ -215,6 +226,9 @@ export const mockApi = {
     const run = validateRun(payload);
     const elapsed = (Date.now() - (state.lastRunAt ?? state.createdAt)) / 1000;
     if (!run || !fitsElapsed(run.duration, elapsed)) throw new Error('Run abgelehnt (unplausibel)');
+    if (POWERUP_ORDER.some((k) => run.powerups[k] > state.powerups[k])) throw new Error('Powerup nicht vorhanden');
+    for (const k of POWERUP_ORDER) state.powerups[k] -= run.powerups[k];
+    state.powerCoins += run.powerCoins;
     const runId = 'run-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     const newHighscore = run.score > state.highscore;
     state.coins += run.coins;
@@ -251,22 +265,40 @@ export const mockApi = {
   async spin() {
     touch();
     await wait(180);
-    if (state.coins < SPIN_COST) throw new Error('Zu wenig Münzen');
-    state.coins -= SPIN_COST;
+    if (state.powerCoins < SLOT.cost) throw new Error('Zu wenig Powerup-Münzen');
+    state.powerCoins -= SLOT.cost;
     const gap = state.spins.length ? Date.now() - state.spins[0].at : Infinity;
     const slotMs = gap <= PLAYTIME.slotGapSeconds * 1000 ? gap : PLAYTIME.spinSeconds * 1000;
     state.playSlotMs += slotMs;
-    const spin = rollSpin(rng);
-    const { result, delta, newItem } = spinResult(spin, state.inventory);
-    state.coins += delta;
-    if (newItem) state.inventory.push(newItem);
-    const { outcome, reels } = spin;
-    state.spins.unshift({ at: Date.now(), outcome, reels, slotMs, sessionNo: state.sessionNo });
+    const spin = rollSlot(rng);
+    for (const k of POWERUP_ORDER) state.powerups[k] += spin.won[k];
+    state.spins.unshift({ at: Date.now(), outcome: spin.count > 0 ? 'win' : 'nothing', reels: spin.reels, slotMs, sessionNo: state.sessionNo });
     state.spins = state.spins.slice(0, 50);
     persist();
-    return { reels, result, profile: profile() };
+    return { reels: spin.reels, won: spin.won, count: spin.count, profile: profile() };
   },
 
+  async roulette(input) {
+    touch();
+    await wait(180);
+    const wager = cleanWager(input);
+    if (!wager) throw new Error('Ungültiger Einsatz');
+    if (state.coins < wager.total) throw new Error('Zu wenig Münzen');
+    const gap = state.rouletteSpins.length ? Date.now() - state.rouletteSpins[0].at : Infinity;
+    const slotMs = gap <= PLAYTIME.slotGapSeconds * 1000 ? gap : PLAYTIME.spinSeconds * 1000;
+    state.playSlotMs += slotMs;
+    const spin = rollRoulette(rng, wager);
+    const { item, duplicate, refund } = rouletteItem(rng, spin.rarity, state.inventory);
+    if (item && !duplicate) state.inventory.push(item.id);
+    state.coins += spin.payout + refund - wager.total;
+    state.rouletteSpins.unshift({ at: Date.now(), number: spin.number, total: wager.total, payout: spin.payout, slotMs, sessionNo: state.sessionNo });
+    state.rouletteSpins = state.rouletteSpins.slice(0, 50);
+    persist();
+    return {
+      number: spin.number, color: spin.color, bets: spin.bets, payout: spin.payout,
+      item, duplicate, refund, profile: profile(),
+    };
+  },
   async equip(itemId) {
     touch();
     await wait(60);
